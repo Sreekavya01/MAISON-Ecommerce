@@ -94,7 +94,7 @@ const quotationStatusLabel = (status) => {
   return labels[status] || status || 'Pending';
 };
 
-function Quotations() {
+function Quotations({ accountOnly = false }) {
   const navigate = useNavigate();
 
   const [productList, setProductList] = useState([]);
@@ -1032,10 +1032,18 @@ function Quotations() {
   };
 
   return (
-    <div className="quotations-page">
+    <div className={`quotations-page ${accountOnly ? 'account-quotations-page' : ''}`}>
       <SEO
-        title="Request a Quotation | Bulk Pricing & Discounts | MAISON"
-        description="Request a custom quotation from MAISON. Explore product pricing, quantity-based discounts and bulk order estimates for businesses and personal requirements."
+        title={
+          accountOnly
+            ? 'My Quotations | MAISON'
+            : 'Request a Quotation | Bulk Pricing & Discounts | MAISON'
+        }
+        description={
+          accountOnly
+            ? 'View your MAISON quotation requests, approved prices and response options.'
+            : 'Request a custom quotation from MAISON. Explore product pricing, quantity-based discounts and bulk order estimates for businesses and personal requirements.'
+        }
       />
 
       {/* MY QUOTATIONS */}
@@ -1043,8 +1051,8 @@ function Quotations() {
         id="my-quotations"
         style={{
           maxWidth: '1100px',
-          margin: '40px auto',
-          padding: '25px 20px',
+          margin: accountOnly ? '0' : '40px auto',
+          padding: accountOnly ? '0' : '25px 20px',
         }}
       >
         <div style={{ marginBottom: '25px' }}>
@@ -1139,7 +1147,7 @@ function Quotations() {
             </p>
 
             <a
-              href="#quotation-form"
+              href={accountOnly ? '/quotations#quotation-form' : '#quotation-form'}
               style={{
                 display: 'inline-block',
                 marginTop: '10px',
@@ -1191,6 +1199,8 @@ function Quotations() {
         )}
       </section>
 
+      {!accountOnly && (
+        <>
       {/* ORIGINAL QUOTATION HERO */}
       <section className="quotation-hero">
         <div className="quotation-hero-content">
@@ -1587,6 +1597,8 @@ function Quotations() {
           </p>
         </form>
       </section>
+        </>
+      )}
     </div>
   );
 }

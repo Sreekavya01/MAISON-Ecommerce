@@ -350,6 +350,16 @@ function AppContent({
 
         <Route path="/quotations" element={<Quotations />} />
 
+        <Route
+          path="/my-quotations"
+          element={
+            <Account
+              wishlist={wishlist}
+              onAddToCart={addToCart}
+            />
+          }
+        />
+
         <Route path="/privacy-policy" element={<PolicyPage policy="privacy" />} />
 
         <Route path="/terms-and-conditions" element={<PolicyPage policy="terms" />} />

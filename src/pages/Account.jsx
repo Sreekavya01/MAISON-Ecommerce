@@ -53,6 +53,7 @@ import {
 import SEO from '../components/SEO';
 import InvoiceDrawer from '../components/InvoiceDrawer';
 import ProductRating from '../components/ProductRating';
+import Quotations from './Quotations';
 
 import {
   ADMIN_NOTIFICATION_TYPES,
@@ -70,6 +71,12 @@ import './Account.css';
 const menuItems = [
   { id: 'profile', label: 'Personal Profile', icon: UserRound },
   { id: 'orders', label: 'My Orders', icon: Package },
+  {
+    id: 'quotations',
+    label: 'My Quotations',
+    icon: FileText,
+    path: '/my-quotations',
+  },
   { id: 'addresses', label: 'My Addresses', icon: MapPin },
   { id: 'wishlist', label: 'My Wishlist', icon: Heart },
   { id: 'buy-again', label: 'Buy Again', icon: ShoppingBag },
@@ -249,9 +256,13 @@ function Account({ wishlist = [], onAddToCart }) {
   const requestedSection = accountSearchParams.get('section');
   const requestedReviewOrder = accountSearchParams.get('reviewOrder');
 
-  const activeSection = menuItems.some((item) => item.id === requestedSection)
-    ? requestedSection
-    : 'profile';
+  const activeSection = location.pathname === '/my-quotations'
+    ? 'quotations'
+    : menuItems.some(
+        (item) => !item.path && item.id === requestedSection
+      )
+      ? requestedSection
+      : 'profile';
 
   const [editing, setEditing] = useState(false);
 
@@ -2608,6 +2619,15 @@ function Account({ wishlist = [], onAddToCart }) {
           </section>
         );
 
+      // MY QUOTATIONS
+
+      case 'quotations':
+        return (
+          <section className="account-panel">
+            <Quotations accountOnly />
+          </section>
+        );
+
       // ADDRESSES
 
       case 'addresses':
@@ -3009,15 +3029,22 @@ function Account({ wishlist = [], onAddToCart }) {
 
             {menuItems.map((item) => {
               const Icon = item.icon;
+              const isActive = item.path
+                ? location.pathname === item.path
+                : activeSection === item.id;
 
               return (
                 <button
                   key={item.id}
-                  className={
-                    activeSection === item.id ? 'active' : ''
-                  }
+                  className={isActive ? 'active' : ''}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => {
-                    openAccountSection(item.id);
+                    if (item.path) {
+                      navigate(item.path);
+                    } else {
+                      openAccountSection(item.id);
+                    }
+
                     setEditing(false);
                     closeReturnForm();
                     closeCancelForm();
