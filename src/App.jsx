@@ -29,6 +29,7 @@ import toast, { Toaster } from 'react-hot-toast';
 
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import StyleMateChat from './components/StyleMateChat';
 
 import Home from './pages/Home';
 import Shop from './pages/Shop';
@@ -439,6 +440,8 @@ function AppContent({
       </Routes>
 
       {showFooter && <Footer />}
+
+      {!isAdminPage && <StyleMateChat />}
 
     </div>
   );
