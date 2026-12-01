@@ -156,8 +156,8 @@ function Notifications() {
       (snapshot) => {
         setNotifications(
           snapshot.docs.map((notificationDocument) => ({
-            id: notificationDocument.id,
             ...notificationDocument.data(),
+            id: notificationDocument.id,
           }))
         );
         setLoading(false);

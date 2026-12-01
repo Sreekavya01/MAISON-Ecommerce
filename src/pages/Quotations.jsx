@@ -48,6 +48,8 @@ import {
 import SEO from '../components/SEO';
 import './Quotations.css';
 
+const CUSTOMER_REJECTED_STATUS = 'Rejected by Customer';
+
 const getDiscount = (quantity) => {
   if (quantity >= 50) return 15;
   if (quantity >= 25) return 10;
@@ -85,6 +87,7 @@ const quotationStatusLabel = (status) => {
     under_review: 'Under Review',
     approved: 'Approved',
     rejected: 'Rejected by Admin',
+    [CUSTOMER_REJECTED_STATUS]: CUSTOMER_REJECTED_STATUS,
     completed: 'Completed',
   };
 
@@ -216,8 +219,8 @@ function Quotations() {
       normalQuery,
       (snapshot) => {
         normalRequests = snapshot.docs.map((item) => ({
-          id: item.id,
           ...item.data(),
+          id: item.id,
           requestType: 'normal',
           requestCollection: 'quotationRequests',
         }));
@@ -235,8 +238,8 @@ function Quotations() {
       bulkQuery,
       (snapshot) => {
         bulkRequests = snapshot.docs.map((item) => ({
-          id: item.id,
           ...item.data(),
+          id: item.id,
           requestType: 'bulk',
           requestCollection: 'bulkOrderRequests',
         }));
@@ -464,6 +467,7 @@ function Quotations() {
           // REJECT QUOTATION
           if (decision === 'rejected') {
             transaction.update(quotationRef, {
+              status: CUSTOMER_REJECTED_STATUS,
               customerDecision: 'rejected',
               customerDecisionBy: currentUser.uid,
               customerDecisionAt: serverTimestamp(),
@@ -660,6 +664,13 @@ function Quotations() {
     const decision = quotation.customerDecision || 'pending';
 
     const isApproved = quotation.status === 'approved';
+    const isCustomerRejected =
+      decision === 'rejected' ||
+      quotation.status === CUSTOMER_REJECTED_STATUS;
+    const hasFinalPricing = isApproved || isCustomerRejected;
+    const displayedStatus = isCustomerRejected
+      ? CUSTOMER_REJECTED_STATUS
+      : quotation.status;
 
     const isProcessing =
       processingDecision ===
@@ -671,7 +682,7 @@ function Quotations() {
     const isOpeningOrder = openingOrder === createdOrderId;
 
     const products = isBulk
-      ? isApproved && quotation.finalProducts?.length > 0
+      ? hasFinalPricing && quotation.finalProducts?.length > 0
         ? quotation.finalProducts.map((item) => ({
             ...item,
             unitPrice: item.finalUnitPrice,
@@ -683,7 +694,7 @@ function Quotations() {
             name: quotation.productName,
             quantity: quotation.quantity,
             unitPrice:
-              isApproved && Number(quotation.finalUnitPrice) > 0
+              hasFinalPricing && Number(quotation.finalUnitPrice) > 0
                 ? quotation.finalUnitPrice
                 : quotation.unitPrice,
           },
@@ -729,13 +740,21 @@ function Quotations() {
             style={{
               padding: '7px 12px',
               borderRadius: '20px',
-              background: isApproved ? '#e8f5e9' : '#fff4df',
-              color: isApproved ? '#24733b' : '#9a6715',
+              background: isCustomerRejected
+                ? '#fff0f0'
+                : isApproved
+                  ? '#e8f5e9'
+                  : '#fff4df',
+              color: isCustomerRejected
+                ? '#b33b3b'
+                : isApproved
+                  ? '#24733b'
+                  : '#9a6715',
               fontSize: '12px',
               fontWeight: '700',
             }}
           >
-            {quotationStatusLabel(quotation.status)}
+            {quotationStatusLabel(displayedStatus)}
           </span>
         </div>
 
@@ -804,7 +823,7 @@ function Quotations() {
           )}
         </div>
 
-        {isApproved && (
+        {hasFinalPricing && (
           <div
             style={{
               background: '#f8f7f4',
@@ -987,7 +1006,7 @@ function Quotations() {
           </div>
         )}
 
-        {quotation.status !== 'approved' && (
+        {!isApproved && !isCustomerRejected && (
           <div
             style={{
               marginTop: '12px',

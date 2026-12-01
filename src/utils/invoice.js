@@ -1,3 +1,9 @@
+import {
+  getActiveOrderPricing,
+  getActiveOrderProducts,
+  getItemCancellations,
+} from './orderItems';
+
 const asNumber = (value, fallback = 0) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -26,18 +32,18 @@ export const formatInvoiceCurrency = (value) =>
   })}`;
 
 export const getInvoiceData = (order = {}) => {
-  const products = Array.isArray(order.products) ? order.products : [];
-  const calculatedSubtotal = products.reduce(
-    (total, product) =>
-      total + asNumber(product.price) * Math.max(1, asNumber(product.quantity, 1)),
-    0
-  );
-  const subtotal = asNumber(order.subtotal, calculatedSubtotal);
-  const shipping = asNumber(order.shipping);
-  const discount = asNumber(order.discount);
+  const pricing = getActiveOrderPricing(order);
+  const products =
+    getItemCancellations(order).length > 0
+      ? getActiveOrderProducts(order)
+      : Array.isArray(order.products)
+        ? order.products
+        : [];
+  const subtotal = pricing.subtotal;
+  const shipping = pricing.shipping;
+  const discount = pricing.discount;
   const tax = asNumber(order.invoice?.tax ?? order.tax);
-  const calculatedTotal = subtotal + shipping + tax - discount;
-  const total = asNumber(order.total, calculatedTotal);
+  const total = pricing.total;
   const orderReference = String(order.orderId || order.id || 'ORDER');
   const paymentMethod = order.paymentMethod || 'Payment method unavailable';
   const fallbackPaymentStatus = paymentMethod.toLowerCase().includes('cash on delivery')

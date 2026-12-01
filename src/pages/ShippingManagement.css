@@ -295,6 +295,55 @@
   margin-top: 5px;
 }
 
+.shipping-cancelled-items-count {
+  display: block;
+  margin-top: 4px;
+  color: #a64848;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.shipping-item-cancellation-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+
+.shipping-item-group {
+  padding: 14px;
+  border: 1px solid #dce9df;
+  border-radius: 8px;
+  background: #f5faf6;
+}
+
+.shipping-item-group.cancelled {
+  border-color: #f0d2d2;
+  background: #fff5f5;
+}
+
+.shipping-item-group strong,
+.shipping-item-group span {
+  display: block;
+}
+
+.shipping-item-group strong {
+  margin-bottom: 8px;
+  color: #2e704b;
+  font-size: 11px;
+}
+
+.shipping-item-group.cancelled strong {
+  color: #a64848;
+}
+
+.shipping-item-group span {
+  margin-top: 5px;
+  color: #5e6875;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .shipping-tracking-id {
   font-weight: 600;
   color: #526581 !important;
@@ -306,50 +355,64 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   padding: 7px 12px;
+  border: 1px solid transparent;
   border-radius: 30px;
   font-size: 9px;
   font-weight: 700;
   white-space: nowrap;
   letter-spacing: 0.2px;
+  line-height: 1;
 }
 
 .shipping-status.delivered {
-  background: #E5F4EB;
-  color: #25834C;
+  background: #E8F4EC;
+  border-color: #CBE6D5;
+  color: #287451;
 }
 
 .shipping-status.in-transit {
   background: #E9EEF8;
+  border-color: #CBDCF1;
   color: #456AAB;
 }
 
 .shipping-status.shipped {
   background: #F0EAFE;
+  border-color: #DDD0F7;
   color: #7854B5;
 }
 
 .shipping-status.processing {
-  background: #FFF0E4;
-  color: #D47B32;
+  background: #FFF4DF;
+  border-color: #F1D9A7;
+  color: #9A6A22;
 }
 
 .shipping-status.order-placed,
 .shipping-status.order-confirmed,
 .shipping-status.confirmed,
 .shipping-status.pending {
-  background: #F7F0DF;
-  color: #98752F;
+  background: #F8F1E2;
+  border-color: #E9DDBD;
+  color: #80652D;
 }
 
 .shipping-status.out-for-delivery {
-  background: #F7F0DF;
-  color: #A78335;
+  background: #F8F1E2;
+  border-color: #E9DDBD;
+  color: #80652D;
 }
 
 .shipping-status.delayed {
   background: #FCE9E8;
+  border-color: #F3D0CE;
   color: #C64C47;
+}
+
+.shipping-progress-current {
+  flex-shrink: 0;
 }
 
 /* VIEW BUTTON */
@@ -937,6 +1000,10 @@
 }
 
 @media (max-width: 700px) {
+
+  .shipping-item-cancellation-summary {
+    grid-template-columns: 1fr;
+  }
   .shipping-management {
     padding: 25px 4%;
   }

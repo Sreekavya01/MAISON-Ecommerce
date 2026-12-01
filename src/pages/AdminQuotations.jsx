@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock3,
+  Copy,
   Eye,
   FileText,
   IndianRupee,
@@ -20,13 +21,15 @@ import {
   collection,
   doc,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
-  updateDoc,
 } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { auth, db } from '../firebase';
 import SEO from '../components/SEO';
 import './AdminQuotations.css';
+
+const CUSTOMER_REJECTED_STATUS = 'Rejected by Customer';
 
 const STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
@@ -36,6 +39,28 @@ const STATUS_OPTIONS = [
   { value: 'rejected', label: 'Rejected' },
   { value: 'completed', label: 'Completed' },
 ];
+
+const FILTER_STATUS_OPTIONS = [
+  ...STATUS_OPTIONS,
+  {
+    value: CUSTOMER_REJECTED_STATUS,
+    label: CUSTOMER_REJECTED_STATUS,
+  },
+];
+
+const getQuotationStatus = (quotation) =>
+  quotation?.customerDecision === 'rejected' ||
+  quotation?.status === CUSTOMER_REJECTED_STATUS
+    ? CUSTOMER_REJECTED_STATUS
+    : quotation?.status || 'pending';
+
+const getStatusLabel = (status) =>
+  FILTER_STATUS_OPTIONS.find((item) => item.value === status)?.label ||
+  status ||
+  'Pending';
+
+const getStatusClass = (status) =>
+  status === CUSTOMER_REJECTED_STATUS ? 'customer-rejected' : status;
 
 const toFiniteNumber = (value) => {
   const number = Number(value);
@@ -102,6 +127,34 @@ const getBulkProductLineId = (product, index) =>
     index,
   ].join('-');
 
+const copyText = async (text) => {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to a temporary text area below.
+    }
+  }
+
+  const textArea = document.createElement('textarea');
+
+  textArea.value = text;
+  textArea.style.position = 'fixed';
+  textArea.style.opacity = '0';
+  document.body.appendChild(textArea);
+
+  try {
+    textArea.select();
+
+    if (!document.execCommand('copy')) {
+      throw new Error('COPY_FAILED');
+    }
+  } finally {
+    textArea.remove();
+  }
+};
+
 function AdminQuotations() {
   const location = useLocation();
 
@@ -165,9 +218,10 @@ function AdminQuotations() {
       collection(db, 'quotationRequests'),
       (snapshot) => {
         normalRequests = snapshot.docs.map((item) => ({
-          id: item.id,
           ...item.data(),
+          id: item.id,
           requestType: 'normal',
+          requestCollection: 'quotationRequests',
         }));
 
         normalLoaded = true;
@@ -189,9 +243,10 @@ function AdminQuotations() {
             : [];
 
           return {
-            id: item.id,
             ...data,
+            id: item.id,
             requestType: 'bulk',
+            requestCollection: 'bulkOrderRequests',
 
             customerName: customer.name || 'Customer',
             customerEmail: customer.email || '',
@@ -249,7 +304,7 @@ function AdminQuotations() {
       ).length,
 
       approved: quotations.filter(
-        (item) => item.status === 'approved'
+        (item) => getQuotationStatus(item) === 'approved'
       ).length,
 
       bulk: quotations.filter(
@@ -267,7 +322,7 @@ function AdminQuotations() {
     return quotations.filter((quotation) => {
       const matchesStatus =
         statusFilter === 'all' ||
-        quotation.status === statusFilter;
+        getQuotationStatus(quotation) === statusFilter;
 
       const matchesType =
         typeFilter === 'all' ||
@@ -280,6 +335,9 @@ function AdminQuotations() {
         quotation.customerPhone?.includes(search) ||
         quotation.productName?.toLowerCase().includes(search) ||
         quotation.company?.toLowerCase().includes(search) ||
+        String(quotation.createdOrderId || '')
+          .toLowerCase()
+          .includes(search) ||
         getReference(
           quotation.id,
           quotation.requestType
@@ -298,6 +356,23 @@ function AdminQuotations() {
 
   const isBulkRequest =
     selectedQuotation?.requestType === 'bulk';
+
+  const selectedQuotationStatus = getQuotationStatus(
+    selectedQuotation
+  );
+
+  const isCustomerRejected =
+    selectedQuotationStatus === CUSTOMER_REJECTED_STATUS;
+
+  const handleCopyOrderId = useCallback(async (orderId) => {
+    try {
+      await copyText(orderId);
+      toast.success('Order ID copied.');
+    } catch (error) {
+      console.error('Order ID copy error:', error);
+      toast.error('Unable to copy the Order ID.');
+    }
+  }, []);
 
   const selectedBulkProducts =
     isBulkRequest &&
@@ -432,9 +507,11 @@ function AdminQuotations() {
 
       // Bulk requests will be approved when saved.
       status:
-        quotation.requestType === 'bulk'
-          ? 'approved'
-          : quotation.status || 'pending',
+        getQuotationStatus(quotation) === CUSTOMER_REJECTED_STATUS
+          ? CUSTOMER_REJECTED_STATUS
+          : quotation.requestType === 'bulk'
+            ? 'approved'
+            : quotation.status || 'pending',
 
       adminNotes: quotation.adminNotes || '',
     });
@@ -449,10 +526,7 @@ function AdminQuotations() {
       (quotation) =>
         quotation.id === relatedDocumentId &&
         (!notificationSourceCollection ||
-          (notificationSourceCollection ===
-          'bulkOrderRequests'
-            ? quotation.requestType === 'bulk'
-            : quotation.requestType === 'normal'))
+          quotation.requestCollection === notificationSourceCollection)
     );
 
     if (relatedQuotation) {
@@ -482,12 +556,48 @@ function AdminQuotations() {
     }
   };
 
+  // If a customer rejects while this modal is already open, immediately
+  // replace the editable draft with the saved Firestore values and lock it.
+  useEffect(() => {
+    if (!selectedQuotation || isCustomerRejected) return;
+
+    const liveQuotation = quotations.find(
+      (quotation) =>
+        quotation.id === selectedQuotation.id &&
+        quotation.requestCollection ===
+          selectedQuotation.requestCollection
+    );
+
+    if (
+      liveQuotation &&
+      getQuotationStatus(liveQuotation) === CUSTOMER_REJECTED_STATUS
+    ) {
+      const frame = window.requestAnimationFrame(() => {
+        openReview(liveQuotation);
+      });
+
+      return () => window.cancelAnimationFrame(frame);
+    }
+
+    return undefined;
+  }, [
+    isCustomerRejected,
+    openReview,
+    quotations,
+    selectedQuotation,
+  ]);
+
   // SAVE FINAL QUOTATION
 
   const handleSave = async (event) => {
     event.preventDefault();
 
     if (!selectedQuotation || saving) return;
+
+    if (isCustomerRejected) {
+      toast.error('A customer-rejected quotation cannot be modified.');
+      return;
+    }
 
     // VALIDATE BULK PRODUCTS
 
@@ -685,13 +795,27 @@ function AdminQuotations() {
         ? 'approved'
         : draft.status;
 
-      await updateDoc(
-        doc(
-          db,
-          collectionName,
-          selectedQuotation.id
-        ),
-        {
+      const quotationRef = doc(
+        db,
+        collectionName,
+        selectedQuotation.id
+      );
+
+      await runTransaction(db, async (transaction) => {
+        const quotationSnapshot = await transaction.get(quotationRef);
+
+        if (!quotationSnapshot.exists()) {
+          throw new Error('QUOTATION_NOT_FOUND');
+        }
+
+        if (
+          getQuotationStatus(quotationSnapshot.data()) ===
+          CUSTOMER_REJECTED_STATUS
+        ) {
+          throw new Error('QUOTATION_REJECTED_BY_CUSTOMER');
+        }
+
+        transaction.update(quotationRef, {
           ...pricingData,
 
           status: finalStatus,
@@ -706,8 +830,8 @@ function AdminQuotations() {
           reviewedAt: serverTimestamp(),
 
           updatedAt: serverTimestamp(),
-        }
-      );
+        });
+      });
 
       toast.success(
         isBulkRequest
@@ -722,9 +846,17 @@ function AdminQuotations() {
         error
       );
 
-      toast.error(
-        'Unable to save the quotation. Please try again.'
-      );
+      if (error.message === 'QUOTATION_REJECTED_BY_CUSTOMER') {
+        toast.error(
+          'The customer rejected this quotation. It is now read-only.'
+        );
+      } else if (error.message === 'QUOTATION_NOT_FOUND') {
+        toast.error('This quotation no longer exists.');
+      } else {
+        toast.error(
+          'Unable to save the quotation. Please try again.'
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -860,7 +992,7 @@ function AdminQuotations() {
           >
             <option value="all">All statuses</option>
 
-            {STATUS_OPTIONS.map((status) => (
+            {FILTER_STATUS_OPTIONS.map((status) => (
               <option
                 key={status.value}
                 value={status.value}
@@ -908,6 +1040,7 @@ function AdminQuotations() {
                 <thead>
                   <tr>
                     <th>Reference</th>
+                    <th>Order ID</th>
                     <th>Customer</th>
                     <th>Product / Request</th>
                     <th>Estimate</th>
@@ -942,6 +1075,33 @@ function AdminQuotations() {
                               ? 'Bulk Order'
                               : 'Normal Quotation'}
                           </span>
+                        </td>
+
+                        <td data-label="Order ID">
+                          {quotation.createdOrderId ? (
+                            <div className="quote-order-id">
+                              <code>
+                                {quotation.createdOrderId}
+                              </code>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyOrderId(
+                                    quotation.createdOrderId
+                                  )
+                                }
+                                aria-label={`Copy Order ID ${quotation.createdOrderId}`}
+                                title="Copy Order ID"
+                              >
+                                <Copy size={13} />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="quote-order-empty">
+                              Not Created Yet
+                            </span>
+                          )}
                         </td>
 
                         <td data-label="Customer">
@@ -984,15 +1144,13 @@ function AdminQuotations() {
 
                         <td data-label="Status">
                           <span
-                            className={`quote-status ${
-                              quotation.status || 'pending'
-                            }`}
+                            className={`quote-status ${getStatusClass(
+                              getQuotationStatus(quotation)
+                            )}`}
                           >
-                            {STATUS_OPTIONS.find(
-                              (item) =>
-                                item.value ===
-                                quotation.status
-                            )?.label || 'Pending'}
+                            {getStatusLabel(
+                              getQuotationStatus(quotation)
+                            )}
                           </span>
                         </td>
 
@@ -1005,7 +1163,10 @@ function AdminQuotations() {
                             }
                           >
                             <Eye size={15} />
-                            Review
+                            {getQuotationStatus(quotation) ===
+                            CUSTOMER_REJECTED_STATUS
+                              ? 'View'
+                              : 'Review'}
                           </button>
                         </td>
                       </tr>
@@ -1043,9 +1204,13 @@ function AdminQuotations() {
                 </span>
 
                 <h2 id="quote-review-title">
-                  {isBulkRequest
-                    ? 'Review Bulk Order'
-                    : 'Review Quotation'}
+                  {isCustomerRejected
+                    ? isBulkRequest
+                      ? 'View Rejected Bulk Quotation'
+                      : 'View Rejected Quotation'
+                    : isBulkRequest
+                      ? 'Review Bulk Order'
+                      : 'Review Quotation'}
                 </h2>
               </div>
 
@@ -1218,6 +1383,19 @@ function AdminQuotations() {
                 </div>
               )}
 
+              {isCustomerRejected && (
+                <div className="quote-rejected-notice" role="status">
+                  <XCircle size={18} />
+                  <div>
+                    <strong>{CUSTOMER_REJECTED_STATUS}</strong>
+                    <span>
+                      The submitted pricing is preserved and this quotation is
+                      now read-only.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* PRICING FORM */}
 
               <form
@@ -1231,9 +1409,11 @@ function AdminQuotations() {
                   </div>
 
                   <p>
-                    {isBulkRequest
-                      ? 'Set a final unit price for every product in this bulk request.'
-                      : 'Set the confirmed price and update the request status.'}
+                    {isCustomerRejected
+                      ? 'Previously submitted final pricing.'
+                      : isBulkRequest
+                        ? 'Set a final unit price for every product in this bulk request.'
+                        : 'Set the confirmed price and update the request status.'}
                   </p>
                 </div>
 
@@ -1362,7 +1542,7 @@ function AdminQuotations() {
                                     product.name ||
                                     `product ${index + 1}`
                                   }`}
-                                  disabled={saving}
+                                  disabled={saving || isCustomerRejected}
                                   required
                                 />
 
@@ -1387,19 +1567,19 @@ function AdminQuotations() {
                         Status
 
                         <select
-                          value="approved"
+                          value={selectedQuotationStatus}
                           disabled
                           aria-label="Bulk quotation status"
                         >
-                          <option value="approved">
-                            Approved
+                          <option value={selectedQuotationStatus}>
+                            {getStatusLabel(selectedQuotationStatus)}
                           </option>
                         </select>
 
                         <small>
-                          The quotation will be approved
-                          automatically when you save
-                          the final pricing.
+                          {isCustomerRejected
+                            ? 'The customer decision is final.'
+                            : 'The quotation will be approved automatically when you save the final pricing.'}
                         </small>
                       </label>
                     </div>
@@ -1423,7 +1603,7 @@ function AdminQuotations() {
                               event.target.value,
                           }))
                         }
-                        disabled={saving}
+                        disabled={saving || isCustomerRejected}
                         required
                       />
                     </label>
@@ -1446,7 +1626,7 @@ function AdminQuotations() {
                               event.target.value,
                           }))
                         }
-                        disabled={saving}
+                        disabled={saving || isCustomerRejected}
                         required
                       />
                     </label>
@@ -1462,8 +1642,14 @@ function AdminQuotations() {
                             status: event.target.value,
                           }))
                         }
-                        disabled={saving}
+                        disabled={saving || isCustomerRejected}
                       >
+                        {isCustomerRejected && (
+                          <option value={CUSTOMER_REJECTED_STATUS}>
+                            {CUSTOMER_REJECTED_STATUS}
+                          </option>
+                        )}
+
                         {STATUS_OPTIONS.map(
                           (status) => (
                             <option
@@ -1534,7 +1720,7 @@ function AdminQuotations() {
                         adminNotes: event.target.value,
                       }))
                     }
-                    disabled={saving}
+                    disabled={saving || isCustomerRejected}
                   />
                 </label>
 
@@ -1547,27 +1733,29 @@ function AdminQuotations() {
                     onClick={closeReview}
                     disabled={saving}
                   >
-                    Cancel
+                    {isCustomerRejected ? 'Close' : 'Cancel'}
                   </button>
 
-                  <button
-                    type="submit"
-                    className="quote-save-button"
-                    disabled={saving}
-                  >
-                    {saving ? (
-                      <LoaderCircle
-                        className="admin-quotes-spinner"
-                        size={16}
-                      />
-                    ) : (
-                      <Save size={16} />
-                    )}
+                  {!isCustomerRejected && (
+                    <button
+                      type="submit"
+                      className="quote-save-button"
+                      disabled={saving}
+                    >
+                      {saving ? (
+                        <LoaderCircle
+                          className="admin-quotes-spinner"
+                          size={16}
+                        />
+                      ) : (
+                        <Save size={16} />
+                      )}
 
-                    {saving
-                      ? 'Saving…'
-                      : 'Save Review'}
-                  </button>
+                      {saving
+                        ? 'Saving…'
+                        : 'Save Review'}
+                    </button>
+                  )}
                 </div>
               </form>
             </div>

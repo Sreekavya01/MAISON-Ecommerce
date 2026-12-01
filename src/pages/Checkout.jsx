@@ -576,6 +576,15 @@ function Checkout({ cart }) {
         discount,
         total,
 
+        // Keep the checkout prices immutable so item cancellation can derive
+        // a safe remaining-order total from Firestore data.
+        originalPricing: {
+          subtotal,
+          shipping,
+          discount,
+          total,
+        },
+
         invoice: {
           number: `MSN-${now.getFullYear()}-${orderId.slice(-8)}`,
           issuedAt: now.toISOString(),

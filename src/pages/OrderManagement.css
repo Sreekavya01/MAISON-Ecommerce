@@ -53,7 +53,7 @@
 
 .order-stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 25px;
 }
@@ -144,7 +144,7 @@
 
 .order-overview-items {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
 }
 
@@ -339,42 +339,82 @@
   background: #EDF0F4;
 }
 
-/* STATUS SELECT */
+/* STATUS BADGES AND CONTROLS */
+
+.management-status-badge,
+.management-status-control,
+.order-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.15px;
+  white-space: nowrap;
+}
+
+.management-status-control {
+  padding-right: 7px;
+}
 
 .management-status-select {
-  padding: 7px 9px;
+  min-width: 102px;
+  padding: 1px 1px;
   border: none;
-  border-radius: 20px;
   outline: none;
+  color: inherit;
+  background: transparent;
   font-family: inherit;
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
 }
 
+.management-status-select:focus-visible {
+  outline: 2px solid rgba(198, 161, 91, 0.65);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.management-status-badge svg,
+.management-status-control svg,
+.order-status-badge svg {
+  flex: 0 0 auto;
+}
+
 .order-status-delivered {
-  color: #368B68;
-  background: #E7F5ED;
+  color: #287451;
+  background: #E8F4EC;
+  border-color: #CBE6D5;
 }
 
 .order-status-processing {
-  color: #B47B2D;
-  background: #FFF2DE;
+  color: #9A6A22;
+  background: #FFF4DF;
+  border-color: #F1D9A7;
 }
 
 .order-status-shipped {
-  color: #4778B8;
+  color: #3F679D;
   background: #EAF1FA;
+  border-color: #CBDCF1;
 }
 
 .order-status-pending {
-  color: #B87932;
-  background: #FFF0E0;
+  color: #80652D;
+  background: #F8F1E2;
+  border-color: #E9DDBD;
 }
 
 .order-status-cancelled {
-  color: #C25B5B;
-  background: #FCECEC;
+  color: #A94D50;
+  background: #FCECEE;
+  border-color: #F0CBCD;
 }
 
 /* VIEW BUTTON */
@@ -481,10 +521,9 @@
 }
 
 .order-modal-status > span:first-child {
-  padding: 6px 11px;
-  border-radius: 20px;
+  min-height: 30px;
+  padding: 7px 12px;
   font-size: 11px;
-  font-weight: 700;
 }
 
 .order-detail-group {
@@ -517,6 +556,45 @@
   padding: 14px;
   background: #F8F7F4;
   border-radius: 10px;
+}
+
+.order-modal-product + .order-modal-product {
+  margin-top: 9px;
+}
+
+.order-modal-product.cancelled {
+  border: 1px solid #f0d2d2;
+  background: #fff5f5;
+}
+
+.order-modal-product.cancelled .order-modal-product-icon {
+  color: #a64848;
+  background: #fbe9e9;
+}
+
+.order-item-group-label {
+  display: block;
+  margin: 14px 0 8px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.order-item-group-label.active {
+  color: #2e704b;
+}
+
+.order-item-group-label.cancelled {
+  color: #a64848;
+}
+
+.management-cancelled-items-count {
+  display: block;
+  margin-top: 4px;
+  color: #a64848;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .order-modal-product-icon {
@@ -581,6 +659,10 @@
 
 @media (max-width: 1100px) {
   .order-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .order-overview-items {
     grid-template-columns: repeat(2, 1fr);
   }
 }

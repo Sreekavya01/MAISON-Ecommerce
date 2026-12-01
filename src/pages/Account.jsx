@@ -15,8 +15,10 @@ import {
   collection,
   onSnapshot,
   query,
+  runTransaction,
   where,
   serverTimestamp,
+  Timestamp,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -57,6 +59,11 @@ import {
   addAdminNotificationWrite,
   adminNotificationIds,
 } from '../utils/adminNotifications';
+import {
+  getActiveOrderPricing,
+  getItemCancellations,
+  splitOrderItems,
+} from '../utils/orderItems';
 
 import './Account.css';
 
@@ -151,6 +158,14 @@ function canCancelOrder(order) {
   ].includes(status);
 }
 
+function canCancelOrderItem(order) {
+  const status = String(order.orderStatus || '')
+    .trim()
+    .toLowerCase();
+
+  return canCancelOrder(order) || status === 'confirmed';
+}
+
 function isCurrentOrder(order) {
   const status = String(order.orderStatus || '')
     .trim()
@@ -191,7 +206,7 @@ function getReviewDocumentId(orderId, productId) {
 function getReviewableProducts(order) {
   const productsById = new Map();
 
-  (order.products || []).forEach((product) => {
+  splitOrderItems(order).activeItems.forEach(({ product }) => {
     const productId = getProductId(product);
 
     if (productId && !productsById.has(productId)) {
@@ -246,6 +261,7 @@ function Account({ wishlist = [], onAddToCart }) {
   const [savingProfile, setSavingProfile] = useState(false);
   const [submittingReturn, setSubmittingReturn] = useState(false);
   const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [cancellingItem, setCancellingItem] = useState(false);
 
   const [orders, setOrders] = useState([]);
   const [returnRequests, setReturnRequests] = useState([]);
@@ -253,8 +269,10 @@ function Account({ wishlist = [], onAddToCart }) {
 
   const [activeReturnOrder, setActiveReturnOrder] = useState(null);
   const [activeCancelOrder, setActiveCancelOrder] = useState(null);
+  const [activeCancelItem, setActiveCancelItem] = useState(null);
 
   const [cancellationReason, setCancellationReason] = useState('');
+  const [itemCancellationReason, setItemCancellationReason] = useState('');
 
   const [invoiceOrder, setInvoiceOrder] = useState(null);
   const [expandedOrderId, setExpandedOrderId] = useState(null);
@@ -384,8 +402,8 @@ function Account({ wishlist = [], onAddToCart }) {
           if (!active) return;
 
           const customerOrders = orderSnapshot.docs.map((orderDoc) => ({
-            id: orderDoc.id,
             ...orderDoc.data(),
+            id: orderDoc.id,
           }));
 
           customerOrders.sort((a, b) => {
@@ -671,6 +689,7 @@ function Account({ wishlist = [], onAddToCart }) {
     }
 
     setActiveCancelOrder(null);
+    setActiveCancelItem(null);
     setActiveReturnOrder(null);
     setActiveFeedbackOrderId(order.id);
     setActiveFeedbackProductId(productId);
@@ -859,6 +878,8 @@ function Account({ wishlist = [], onAddToCart }) {
     setActiveReturnOrder(null);
     setActiveFeedbackOrderId(null);
     setActiveFeedbackProductId(null);
+    setActiveCancelItem(null);
+    setItemCancellationReason('');
     setActiveCancelOrder(order);
     setCancellationReason('');
   };
@@ -870,6 +891,272 @@ function Account({ wishlist = [], onAddToCart }) {
 
     setActiveCancelOrder(null);
     setCancellationReason('');
+  };
+
+  // OPEN ITEM CANCELLATION FORM
+
+  const openCancelItemForm = (order, product, itemIndex) => {
+    if (!canCancelOrderItem(order)) {
+      toast.error('This order is no longer eligible for item cancellation.');
+      return;
+    }
+
+    setActiveReturnOrder(null);
+    setActiveFeedbackOrderId(null);
+    setActiveFeedbackProductId(null);
+    setActiveCancelOrder(null);
+    setCancellationReason('');
+    setActiveCancelItem({
+      orderId: order.id,
+      itemIndex,
+      productName: product.name || 'MAISON Product',
+    });
+    setItemCancellationReason('');
+  };
+
+  const closeCancelItemForm = () => {
+    if (cancellingItem) return;
+
+    setActiveCancelItem(null);
+    setItemCancellationReason('');
+  };
+
+  // CANCEL ONE ORDER ITEM THROUGH A FIRESTORE TRANSACTION
+
+  const submitItemCancellation = async (event) => {
+    event.preventDefault();
+
+    if (!auth.currentUser || !activeCancelItem) {
+      toast.error('Please log in again.');
+      return;
+    }
+
+    if (!itemCancellationReason) {
+      toast.error('Please select a cancellation reason.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Cancel ${activeCancelItem.productName}? The remaining items will stay active.`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setCancellingItem(true);
+
+      const orderRef = doc(db, 'orders', activeCancelItem.orderId);
+      const cancellationResult = await runTransaction(
+        db,
+        async (transaction) => {
+          const orderSnapshot = await transaction.get(orderRef);
+
+          if (!orderSnapshot.exists()) {
+            throw Object.assign(new Error('ORDER_NOT_FOUND'), {
+              code: 'not-found',
+            });
+          }
+
+          const order = orderSnapshot.data();
+          const status = String(order.orderStatus || '')
+            .trim()
+            .toLowerCase();
+          const cancellableStatuses = [
+            'order placed',
+            'order confirmed',
+            'confirmed',
+            'processing',
+          ];
+
+          if (!auth.currentUser || order.userId !== auth.currentUser.uid) {
+            throw Object.assign(new Error('ORDER_NOT_OWNED'), {
+              code: 'permission-denied',
+            });
+          }
+
+          if (!cancellableStatuses.includes(status)) {
+            throw Object.assign(new Error('ORDER_NOT_CANCELLABLE'), {
+              code: 'failed-precondition',
+            });
+          }
+
+          const products = Array.isArray(order.products)
+            ? order.products
+            : [];
+          const itemIndex = activeCancelItem.itemIndex;
+          const product = products[itemIndex];
+
+          if (!product) {
+            throw Object.assign(new Error('ORDER_ITEM_NOT_FOUND'), {
+              code: 'not-found',
+            });
+          }
+
+          const itemCancellations = getItemCancellations(order);
+          const existingCancelledItemIndexes = Array.isArray(
+            order.cancelledItemIndexes
+          )
+            ? order.cancelledItemIndexes
+                .map((index) => Number(index))
+                .filter((index) => Number.isInteger(index) && index >= 0)
+            : itemCancellations
+                .map((cancellation) => Number(cancellation?.itemIndex))
+                .filter(
+                  (index) => Number.isInteger(index) && index >= 0
+                );
+          const cancelledIndexes = new Set(
+            existingCancelledItemIndexes
+          );
+
+          if (cancelledIndexes.has(itemIndex)) {
+            throw Object.assign(new Error('ITEM_ALREADY_CANCELLED'), {
+              code: 'already-exists',
+            });
+          }
+
+          const productPrice = Number(product.price);
+          const productQuantity = Number(product.quantity);
+
+          if (
+            !Number.isFinite(productPrice) ||
+            productPrice < 0 ||
+            !Number.isInteger(productQuantity) ||
+            productQuantity < 1
+          ) {
+            throw Object.assign(new Error('INVALID_ORDER_PRICING'), {
+              code: 'failed-precondition',
+            });
+          }
+
+          if (
+            products.some((orderProduct) => {
+              const price = Number(orderProduct.price);
+              const quantity = Number(orderProduct.quantity);
+
+              return (
+                !Number.isFinite(price) ||
+                price < 0 ||
+                !Number.isInteger(quantity) ||
+                quantity < 1
+              );
+            })
+          ) {
+            throw Object.assign(new Error('INVALID_ORDER_PRICING'), {
+              code: 'failed-precondition',
+            });
+          }
+
+          cancelledIndexes.add(itemIndex);
+          const nextCancelledItemIndexes = [
+            ...existingCancelledItemIndexes,
+            itemIndex,
+          ];
+          const allItemsCancelled = products.every((_, index) =>
+            cancelledIndexes.has(index)
+          );
+          const hasOriginalPricing =
+            order.originalPricing &&
+            typeof order.originalPricing === 'object';
+          const originalPricing = hasOriginalPricing
+            ? order.originalPricing
+            : {
+                subtotal: Number(order.subtotal) || 0,
+                shipping: Number(order.shipping) || 0,
+                discount: Number(order.discount) || 0,
+                total: Number(order.total) || 0,
+              };
+          const originalSubtotal = Number(originalPricing.subtotal);
+          const originalShipping = Number(originalPricing.shipping);
+          const originalDiscount = Number(originalPricing.discount);
+          const originalTotal = Number(originalPricing.total);
+
+          if (
+            !Number.isFinite(originalSubtotal) ||
+            !Number.isFinite(originalShipping) ||
+            !Number.isFinite(originalDiscount) ||
+            !Number.isFinite(originalTotal) ||
+            originalSubtotal < 0 ||
+            originalShipping < 0 ||
+            originalDiscount < 0 ||
+            originalTotal < 0
+          ) {
+            throw Object.assign(new Error('INVALID_ORDER_PRICING'), {
+              code: 'failed-precondition',
+            });
+          }
+
+          const cancellation = {
+            itemIndex,
+            productId: String(product.id ?? product.productId ?? ''),
+            productName: String(product.name || 'MAISON product'),
+            quantity: productQuantity,
+            lineTotal: productPrice * productQuantity,
+            status: 'Cancelled',
+            reason: itemCancellationReason,
+            cancelledBy: auth.currentUser.uid,
+            // Firestore does not support a serverTimestamp transform inside
+            // an array. The top-level itemCancellationAt is server stamped;
+            // this value is display metadata only.
+            cancelledAt: Timestamp.now(),
+          };
+          const orderUpdate = {
+            itemCancellations: [...itemCancellations, cancellation],
+            cancelledItemIndexes: nextCancelledItemIndexes,
+            itemCancellationAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+
+          if (!hasOriginalPricing) {
+            orderUpdate.originalPricing = originalPricing;
+          }
+
+          if (allItemsCancelled) {
+            orderUpdate.orderStatus = 'Cancelled';
+            orderUpdate.cancellationReason =
+              'All items cancelled individually';
+            orderUpdate.cancelledAt = serverTimestamp();
+          }
+
+          transaction.update(orderRef, orderUpdate);
+
+          return {
+            allItemsCancelled,
+            productName: cancellation.productName,
+          };
+        }
+      );
+
+      toast.success(
+        cancellationResult.allItemsCancelled
+          ? 'All items are cancelled. The order is now cancelled.'
+          : `${cancellationResult.productName} was cancelled. Your remaining items are still active.`
+      );
+
+      setActiveCancelItem(null);
+      setItemCancellationReason('');
+    } catch (error) {
+      console.error('Error cancelling order item:', error);
+
+      const cancellationErrors = {
+        'already-exists': 'This item has already been cancelled.',
+        'failed-precondition':
+          error.message === 'INVALID_ORDER_PRICING'
+            ? 'This order has invalid pricing and cannot be updated.'
+            : 'This item can no longer be cancelled.',
+        'not-found': 'This order item could not be found.',
+        'permission-denied':
+          'You do not have permission to cancel this item.',
+        'aborted':
+          'The order changed while it was being updated. Please try again.',
+      };
+
+      toast.error(
+        cancellationErrors[error.code] ||
+          'Unable to cancel this item. Please try again.'
+      );
+    } finally {
+      setCancellingItem(false);
+    }
   };
 
   // CANCEL ORDER AND NOTIFY ADMIN
@@ -1002,6 +1289,8 @@ function Account({ wishlist = [], onAddToCart }) {
     }
 
     setActiveCancelOrder(null);
+    setActiveCancelItem(null);
+    setItemCancellationReason('');
     setActiveFeedbackOrderId(null);
     setActiveFeedbackProductId(null);
     setActiveReturnOrder(order);
@@ -1442,6 +1731,9 @@ function Account({ wishlist = [], onAddToCart }) {
                     ? selectedFeedbackProduct
                     : null;
                 const eligibleForCancellation = canCancelOrder(order);
+                const eligibleForItemCancellation = canCancelOrderItem(order);
+                const { activeItems, cancelledItems } = splitOrderItems(order);
+                const orderPricing = getActiveOrderPricing(order);
                 const cancelled =
                   String(order.orderStatus || '').toLowerCase() === 'cancelled';
                 const isExpanded = expandedOrderId === order.id;
@@ -1498,9 +1790,16 @@ function Account({ wishlist = [], onAddToCart }) {
 
                     <div className="account-order-products">
 
-                      {(order.products || []).map((product, index) => (
+                      {activeItems.length > 0 && (
+                        <span className="account-order-product-group-title">
+                          Active Items
+                        </span>
+                      )}
+
+                      {activeItems.map(({ product, itemIndex }) => (
                         <div
-                          key={`${product.id || product.productId}-${index}`}
+                          className="account-order-product-row"
+                          key={`${product.id || product.productId}-${itemIndex}`}
                         >
 
                           <img
@@ -1511,7 +1810,7 @@ function Account({ wishlist = [], onAddToCart }) {
                             alt={product.name || 'MAISON Product'}
                           />
 
-                          <div>
+                          <div className="account-order-product-copy">
                             <span>{product.name}</span>
 
                             <ProductRating
@@ -1538,15 +1837,67 @@ function Account({ wishlist = [], onAddToCart }) {
                             </small>
                           </div>
 
+                          {eligibleForItemCancellation && (
+                            <button
+                              type="button"
+                              className="account-cancel-item-button"
+                              onClick={() =>
+                                openCancelItemForm(order, product, itemIndex)
+                              }
+                            >
+                              <Ban size={13} />
+                              Cancel Item
+                            </button>
+                          )}
+
                         </div>
                       ))}
+
+                      {cancelledItems.length > 0 && (
+                        <span className="account-order-product-group-title cancelled">
+                          Cancelled Items
+                        </span>
+                      )}
+
+                      {cancelledItems.map(
+                        ({ product, itemIndex, cancellation }) => (
+                          <div
+                            className="account-order-product-row cancelled"
+                            key={`${product.id || product.productId}-${itemIndex}`}
+                          >
+                            <img
+                              src={
+                                product.image ||
+                                'https://placehold.co/100x120?text=MAISON'
+                              }
+                              alt={product.name || 'MAISON Product'}
+                            />
+
+                            <div className="account-order-product-copy">
+                              <span>{product.name}</span>
+                              <small>
+                                Qty: {product.quantity || 1}
+                                {' · '}
+                                ₹{formatPrice(product.price)} each
+                              </small>
+                              <small className="account-item-cancellation-reason">
+                                Reason: {cancellation.reason}
+                              </small>
+                            </div>
+
+                            <span className="account-item-cancelled-badge">
+                              Cancelled
+                            </span>
+                          </div>
+                        )
+                      )}
 
                     </div>
 
                     <div className="account-order-bottom">
 
                       <strong>
-                        ₹{formatPrice(order.total)}
+                        ₹{formatPrice(orderPricing.total)}
                       </strong>
 
                       <div className="account-order-actions">
@@ -1988,6 +2339,66 @@ function Account({ wishlist = [], onAddToCart }) {
                       </div>
                     )}
 
+                    {/* ITEM CANCELLATION FORM */}
+
+                    {activeCancelItem?.orderId === order.id && (
+                      <div className="account-return-section account-item-cancel-section">
+                        <h3>Cancel Item</h3>
+
+                        <p className="account-return-description">
+                          Cancel {activeCancelItem.productName}. The other items
+                          in this order will remain active and track normally.
+                        </p>
+
+                        <form
+                          className="account-return-form"
+                          onSubmit={submitItemCancellation}
+                        >
+                          <label>
+                            Select Cancellation Reason
+
+                            <select
+                              value={itemCancellationReason}
+                              onChange={(event) =>
+                                setItemCancellationReason(event.target.value)
+                              }
+                              required
+                            >
+                              <option value="">Choose a reason</option>
+
+                              {cancellationReasons.map((reason) => (
+                                <option key={reason} value={reason}>
+                                  {reason}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <div className="account-return-actions">
+                            <button
+                              type="submit"
+                              className="account-return-submit"
+                              disabled={cancellingItem}
+                            >
+                              <Ban size={15} />
+                              {cancellingItem
+                                ? 'Cancelling Item...'
+                                : 'Confirm Item Cancellation'}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="account-return-cancel"
+                              onClick={closeCancelItemForm}
+                              disabled={cancellingItem}
+                            >
+                              Keep Item
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+
                     {/* RETURN REQUEST OPTION */}
 
                     {delivered && !existingReturn && (
@@ -2055,11 +2466,11 @@ function Account({ wishlist = [], onAddToCart }) {
                                 Choose a product
                               </option>
 
-                              {(order.products || []).map(
-                                (product, index) => (
+                              {activeItems.map(
+                                ({ product, itemIndex }) => (
                                   <option
-                                    key={`${product.id || product.productId}-${index}`}
-                                    value={index}
+                                    key={`${product.id || product.productId}-${itemIndex}`}
+                                    value={itemIndex}
                                   >
                                     {product.name || 'MAISON Product'}
                                     {' - '}

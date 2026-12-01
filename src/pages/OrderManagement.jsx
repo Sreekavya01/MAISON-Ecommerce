@@ -29,8 +29,32 @@ import {
 import { db } from '../firebase';
 
 import toast from 'react-hot-toast';
+import {
+  getActiveOrderPricing,
+  splitOrderItems,
+} from '../utils/orderItems';
 
 import './OrderManagement.css';
+
+const OrderStatusIcon = ({ status, size = 13 }) => {
+  switch (status) {
+    case 'Confirmed':
+    case 'Delivered':
+      return <CheckCircle size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Order Placed':
+      return <ShoppingBag size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Processing':
+      return <Package size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Shipped':
+    case 'In Transit':
+    case 'Out for Delivery':
+      return <Truck size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Cancelled':
+      return <Ban size={size} strokeWidth={2.3} aria-hidden="true" />;
+    default:
+      return <Clock size={size} strokeWidth={2.3} aria-hidden="true" />;
+  }
+};
 
 function OrderManagement() {
   const location = useLocation();
@@ -64,13 +88,15 @@ function OrderManagement() {
           const data = document.data();
 
           const products = data.products || [];
+          const { activeItems, cancelledItems } = splitOrderItems(data);
+          const pricing = getActiveOrderPricing(data);
 
-          const productNames = products
-            .map((product) => product.name)
+          const productNames = activeItems
+            .map(({ product }) => product.name)
             .filter(Boolean);
 
-          const quantity = products.reduce(
-            (total, product) =>
+          const quantity = activeItems.reduce(
+            (total, { product }) =>
               total + (Number(product.quantity) || 0),
             0
           );
@@ -99,13 +125,15 @@ function OrderManagement() {
             phone: data.customer?.phone || '',
 
             product:
-              productNames.join(', ') || 'Product',
+              productNames.join(', ') || 'No active products',
 
             products,
+            activeItems,
+            cancelledItems,
 
             quantity,
 
-            amount: Number(data.total) || 0,
+            amount: pricing.total,
 
             date: data.orderDate || 'Date unavailable',
 
@@ -133,6 +161,13 @@ function OrderManagement() {
         });
 
         setOrders(firebaseOrders);
+        setSelectedOrder((previous) =>
+          previous
+            ? firebaseOrders.find(
+                (order) => order.firestoreId === previous.firestoreId
+              ) || null
+            : previous
+        );
         setLoading(false);
       },
       (error) => {
@@ -702,7 +737,14 @@ function OrderManagement() {
                       <strong>{order.customer}</strong>
                     </td>
 
-                    <td>{order.product}</td>
+                    <td>
+                      {order.product}
+                      {order.cancelledItems.length > 0 && (
+                        <span className="management-cancelled-items-count">
+                          {order.cancelledItems.length} cancelled
+                        </span>
+                      )}
+                    </td>
 
                     <td>{order.date}</td>
 
@@ -732,27 +774,33 @@ function OrderManagement() {
                       isShippingStatus(order.status) ? (
 
                         <span
-                          className={`management-status-select ${getStatusClass(
+                          className={`management-status-badge ${getStatusClass(
                             order.status
                           )}`}
                         >
+                          <OrderStatusIcon status={order.status} />
                           {order.status}
                         </span>
 
                       ) : (
 
-                        <select
-                          className={`management-status-select ${getStatusClass(
+                        <div
+                          className={`management-status-control ${getStatusClass(
                             order.status
                           )}`}
-                          value={order.status}
-                          onChange={(event) =>
-                            updateOrderStatus(
-                              order.id,
-                              event.target.value
-                            )
-                          }
                         >
+                          <OrderStatusIcon status={order.status} />
+
+                          <select
+                            className="management-status-select"
+                            value={order.status}
+                            onChange={(event) =>
+                              updateOrderStatus(
+                                order.id,
+                                event.target.value
+                              )
+                            }
+                          >
 
                           <option value="Order Placed">
                             Order Placed
@@ -774,7 +822,8 @@ function OrderManagement() {
                             Cancelled
                           </option>
 
-                        </select>
+                          </select>
+                        </div>
 
                       )}
 
@@ -856,7 +905,12 @@ function OrderManagement() {
 
             <div className="order-modal-status">
 
-              <span className={getStatusClass(selectedOrder.status)}>
+              <span
+                className={`order-status-badge ${getStatusClass(
+                  selectedOrder.status
+                )}`}
+              >
+                <OrderStatusIcon status={selectedOrder.status} size={14} />
                 {selectedOrder.status}
               </span>
 
@@ -877,7 +931,10 @@ function OrderManagement() {
 
                 <p>
                   <strong>Cancellation Status:</strong>{' '}
-                  Cancelled
+                  <span className="order-status-badge order-status-cancelled">
+                    <OrderStatusIcon status="Cancelled" />
+                    Cancelled
+                  </span>
                 </p>
 
                 <p>
@@ -946,11 +1003,17 @@ function OrderManagement() {
 
               )}
 
-              {selectedOrder.products.map((product, index) => (
+              {selectedOrder.activeItems.length > 0 && (
+                <span className="order-item-group-label active">
+                  Active Items
+                </span>
+              )}
+
+              {selectedOrder.activeItems.map(({ product, itemIndex }) => (
 
                 <div
                   className="order-modal-product"
-                  key={product.id || index}
+                  key={`${product.id || product.productId || 'product'}-${itemIndex}`}
                 >
 
                   <div className="order-modal-product-icon">
@@ -975,6 +1038,41 @@ function OrderManagement() {
                 </div>
 
               ))}
+
+              {selectedOrder.cancelledItems.length > 0 && (
+                <span className="order-item-group-label cancelled">
+                  Cancelled Items
+                </span>
+              )}
+
+              {selectedOrder.cancelledItems.map(
+                ({ product, itemIndex, cancellation }) => (
+                  <div
+                    className="order-modal-product cancelled"
+                    key={`${product.id || product.productId || 'product'}-${itemIndex}`}
+                  >
+                    <div className="order-modal-product-icon">
+                      <Ban size={22} />
+                    </div>
+
+                    <div>
+                      <strong>{product.name}</strong>
+                      <span>Quantity: {product.quantity}</span>
+                      <span>
+                        {formatPrice(
+                          Number(product.price) * Number(product.quantity)
+                        )}
+                      </span>
+                      <span>Reason: {cancellation.reason}</span>
+                      <span>
+                        Cancelled: {formatCancellationDate(
+                          cancellation.cancelledAt
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )
+              )}
 
             </div>
 

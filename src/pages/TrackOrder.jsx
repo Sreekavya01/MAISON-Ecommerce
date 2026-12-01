@@ -23,6 +23,10 @@ import {
 
 import { auth, db } from '../firebase';
 import SEO from '../components/SEO';
+import {
+  getActiveOrderPricing,
+  splitOrderItems,
+} from '../utils/orderItems';
 import './TrackOrder.css';
 
 const originalOrderTrackingSteps = [
@@ -468,6 +472,10 @@ function TrackOrder() {
   const orderHistory = Array.isArray(order?.trackingHistory)
     ? order.trackingHistory
     : [];
+  const { activeItems, cancelledItems } = splitOrderItems(order || {});
+  const orderPricing = getActiveOrderPricing(order || {});
+  const summaryProduct =
+    activeItems[0]?.product || cancelledItems[0]?.product || null;
 
   const handleTrackOrder = (event) => {
     event.preventDefault();
@@ -591,10 +599,10 @@ function TrackOrder() {
           <article className="track-order-original-summary">
             <div className="track-order-summary-main">
               <div className="track-order-summary-visual">
-                {order.products?.[0]?.image ? (
+                {summaryProduct?.image ? (
                   <img
-                    src={order.products[0].image}
-                    alt={order.products[0].name || 'MAISON product'}
+                    src={summaryProduct.image}
+                    alt={summaryProduct.name || 'MAISON product'}
                   />
                 ) : (
                   <Package size={25} />
@@ -607,8 +615,11 @@ function TrackOrder() {
                   Original Order – {order.orderStatus || 'Order Placed'}
                 </h2>
                 <p>
-                  {order.products?.length || 0}{' '}
-                  {(order.products?.length || 0) === 1 ? 'item' : 'items'}
+                  {activeItems.length}{' '}
+                  {activeItems.length === 1 ? 'active item' : 'active items'}
+                  {cancelledItems.length > 0 && (
+                    <> · {cancelledItems.length} cancelled</>
+                  )}
                   {' · '}
                   Order {order.orderId || order.firestoreId}
                 </p>
@@ -636,11 +647,47 @@ function TrackOrder() {
               <div>
                 <span>ORDER TOTAL</span>
                 <strong>
-                  ₹{Number(order.total || 0).toLocaleString('en-IN')}
+                  ₹{orderPricing.total.toLocaleString('en-IN')}
                 </strong>
               </div>
             </div>
           </article>
+
+          {cancelledItems.length > 0 && (
+            <article className="track-order-item-summary">
+              <div className="track-order-item-group active">
+                <strong>Active Items</strong>
+
+                {activeItems.length > 0 ? (
+                  activeItems.map(({ product, itemIndex }) => (
+                    <span
+                      key={`${product.id || product.productId || 'product'}-${itemIndex}`}
+                    >
+                      {product.name || 'MAISON Product'} ×{' '}
+                      {product.quantity || 1}
+                    </span>
+                  ))
+                ) : (
+                  <span>No active items remain.</span>
+                )}
+              </div>
+
+              <div className="track-order-item-group cancelled">
+                <strong>Cancelled Items</strong>
+
+                {cancelledItems.map(
+                  ({ product, itemIndex, cancellation }) => (
+                    <span
+                      key={`${product.id || product.productId || 'product'}-${itemIndex}`}
+                    >
+                      {product.name || 'MAISON Product'} ×{' '}
+                      {product.quantity || 1} · {cancellation.reason}
+                    </span>
+                  )
+                )}
+              </div>
+            </article>
+          )}
 
           {serviceRequests.length === 0 && (
             <div className="track-order-after-sales">

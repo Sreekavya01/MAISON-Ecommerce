@@ -29,8 +29,29 @@ import { httpsCallable } from 'firebase/functions';
 
 import { db, functions } from '../firebase';
 import toast from 'react-hot-toast';
+import { splitOrderItems } from '../utils/orderItems';
 
 import './ShippingManagement.css';
+
+const ShippingStatusIcon = ({ status, size = 12 }) => {
+  switch (status) {
+    case 'Order Confirmed':
+    case 'Confirmed':
+    case 'Delivered':
+      return <CheckCircle size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Order Placed':
+    case 'Processing':
+      return <Package size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Shipped':
+    case 'In Transit':
+    case 'Out for Delivery':
+      return <Truck size={size} strokeWidth={2.3} aria-hidden="true" />;
+    case 'Cancelled':
+      return <Ban size={size} strokeWidth={2.3} aria-hidden="true" />;
+    default:
+      return <Clock size={size} strokeWidth={2.3} aria-hidden="true" />;
+  }
+};
 
 const statuses = [
   'Processing',
@@ -200,9 +221,10 @@ const sortShipmentsNewestFirst = (first, second) => {
 
 const convertOrderToShipment = (order, documentId) => {
   const customer = order.customer || {};
+  const { activeItems, cancelledItems } = splitOrderItems(order);
 
-  const productNames = (order.products || [])
-    .map(item => item.name || item.product?.name || 'Product')
+  const productNames = activeItems
+    .map(({ product }) => product.name || product.product?.name || 'Product')
     .join(', ');
 
   return {
@@ -221,7 +243,10 @@ const convertOrderToShipment = (order, documentId) => {
       order.email ||
       '',
 
-    product: productNames || 'Customer Order',
+    product: productNames || 'No active products',
+    products: Array.isArray(order.products) ? order.products : [],
+    activeItems,
+    cancelledItems,
 
     courier: order.courier || '',
     trackingId: order.trackingId || '',
@@ -830,6 +855,12 @@ function ShippingManagement() {
                       <span className="shipping-product-name">
                         {shipment.product}
                       </span>
+
+                      {shipment.cancelledItems.length > 0 && (
+                        <span className="shipping-cancelled-items-count">
+                          {shipment.cancelledItems.length} item(s) cancelled
+                        </span>
+                      )}
                     </td>
 
                     <td>
@@ -856,6 +887,7 @@ function ShippingManagement() {
                           shipment.status
                         )}`}
                       >
+                        <ShippingStatusIcon status={shipment.status} />
                         {shipment.status}
                       </span>
                     </td>
@@ -930,6 +962,10 @@ function ShippingManagement() {
                       getStatusClass(selectedShipment.status)
                     }
                   >
+                    <ShippingStatusIcon
+                      status={selectedShipment.status}
+                      size={14}
+                    />
                     {selectedShipment.status}
                   </span>
                 </div>
@@ -974,6 +1010,44 @@ function ShippingManagement() {
 
               </div>
 
+            )}
+
+            {selectedShipment.cancelledItems.length > 0 && (
+              <div className="shipping-item-cancellation-summary">
+                <div className="shipping-item-group">
+                  <strong>Active Items to Ship</strong>
+
+                  {selectedShipment.activeItems.length > 0 ? (
+                    selectedShipment.activeItems.map(
+                      ({ product, itemIndex }) => (
+                        <span
+                          key={`${product.id || product.productId || 'product'}-${itemIndex}`}
+                        >
+                          {product.name || 'MAISON Product'} ×{' '}
+                          {product.quantity || 1}
+                        </span>
+                      )
+                    )
+                  ) : (
+                    <span>No active items</span>
+                  )}
+                </div>
+
+                <div className="shipping-item-group cancelled">
+                  <strong>Cancelled — Do Not Ship</strong>
+
+                  {selectedShipment.cancelledItems.map(
+                    ({ product, itemIndex, cancellation }) => (
+                      <span
+                        key={`${product.id || product.productId || 'product'}-${itemIndex}`}
+                      >
+                        {product.name || 'MAISON Product'} ×{' '}
+                        {product.quantity || 1} · {cancellation.reason}
+                      </span>
+                    )
+                  )}
+                </div>
+              </div>
             )}
 
             {/* CUSTOMER INFORMATION */}
@@ -1026,7 +1100,12 @@ function ShippingManagement() {
                   <h3>Shipment Progress</h3>
                 </div>
 
-                <strong>
+                <strong
+                  className={`shipping-status shipping-progress-current ${getStatusClass(
+                    selectedShipment.status
+                  )}`}
+                >
+                  <ShippingStatusIcon status={selectedShipment.status} />
                   {selectedShipment.status === 'Cancelled'
                     ? 'Journey before cancellation'
                     : selectedShipment.status}

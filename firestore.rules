@@ -26,9 +26,210 @@ service cloud.firestore {
     }
 
     // CUSTOMER ORDER CANCELLATION
+    function hasUnchangedServerManagedItemCancellationData() {
+      return request.resource.data.get('products', [])
+          == resource.data.get('products', [])
+        && request.resource.data.get('itemCancellations', [])
+          == resource.data.get('itemCancellations', [])
+        && request.resource.data.get('originalPricing', {})
+          == resource.data.get('originalPricing', {})
+        && request.resource.data.get('subtotal', 0)
+          == resource.data.get('subtotal', 0)
+        && request.resource.data.get('shipping', 0)
+          == resource.data.get('shipping', 0)
+        && request.resource.data.get('discount', 0)
+          == resource.data.get('discount', 0)
+        && request.resource.data.get('total', 0)
+          == resource.data.get('total', 0);
+    }
+
+    function canCustomerCancelOrderItem() {
+      let previousCancellations =
+        resource.data.get('itemCancellations', []);
+      let nextCancellations =
+        request.resource.data.get('itemCancellations', []);
+      let previousIndexes =
+        resource.data.get('cancelledItemIndexes', []);
+      let nextIndexes =
+        request.resource.data.get('cancelledItemIndexes', []);
+      let newCancellation =
+        nextCancellations.size() > 0
+          ? nextCancellations[nextCancellations.size() - 1]
+          : {};
+      let itemIndex = newCancellation.get('itemIndex', -1);
+
+      return isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && resource.data.orderStatus in [
+          'Order Placed',
+          'Order Confirmed',
+          'Confirmed',
+          'Processing'
+        ]
+        && resource.data.products is list
+        && resource.data.products.size() > 0
+        && previousCancellations is list
+        && nextCancellations is list
+        && previousIndexes is list
+        && nextIndexes is list
+        && (
+          'cancelledItemIndexes' in resource.data
+          || previousCancellations.size() == 0
+        )
+        && nextCancellations.size()
+          == previousCancellations.size() + 1
+        && nextIndexes.size()
+          == previousIndexes.size() + 1
+        && nextCancellations.size() == nextIndexes.size()
+        && (
+          previousCancellations.size() == 0
+          || nextCancellations[0:previousCancellations.size()]
+            == previousCancellations
+        )
+        && (
+          previousIndexes.size() == 0
+          || nextIndexes[0:previousIndexes.size()] == previousIndexes
+        )
+        && nextIndexes[nextIndexes.size() - 1] == itemIndex
+        && !previousIndexes.hasAny([itemIndex])
+        && request.resource.data.products == resource.data.products
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'itemCancellations',
+            'cancelledItemIndexes',
+            'originalPricing',
+            'itemCancellationAt',
+            'updatedAt',
+            'orderStatus',
+            'cancellationReason',
+            'cancelledAt'
+          ])
+        && request.resource.data.get('subtotal', null)
+          == resource.data.get('subtotal', null)
+        && request.resource.data.get('shipping', null)
+          == resource.data.get('shipping', null)
+        && request.resource.data.get('discount', null)
+          == resource.data.get('discount', null)
+        && request.resource.data.get('total', null)
+          == resource.data.get('total', null)
+        && newCancellation is map
+        && newCancellation.keys().hasAll([
+          'itemIndex',
+          'productId',
+          'productName',
+          'quantity',
+          'lineTotal',
+          'status',
+          'reason',
+          'cancelledBy',
+          'cancelledAt'
+        ])
+        && newCancellation.keys().hasOnly([
+          'itemIndex',
+          'productId',
+          'productName',
+          'quantity',
+          'lineTotal',
+          'status',
+          'reason',
+          'cancelledBy',
+          'cancelledAt'
+        ])
+        && itemIndex is int
+        && itemIndex >= 0
+        && itemIndex < resource.data.products.size()
+        && newCancellation.productId
+          == string(
+            resource.data.products[itemIndex].get(
+              'id',
+              resource.data.products[itemIndex].get('productId', '')
+            )
+          )
+        && newCancellation.productName
+          == resource.data.products[itemIndex].get(
+            'name',
+            'MAISON product'
+          )
+        && newCancellation.quantity
+          == resource.data.products[itemIndex].get('quantity', 1)
+        && newCancellation.quantity is int
+        && newCancellation.quantity >= 1
+        && newCancellation.lineTotal
+          == resource.data.products[itemIndex].get('price', 0)
+            * newCancellation.quantity
+        && newCancellation.lineTotal is number
+        && newCancellation.lineTotal >= 0
+        && newCancellation.status == 'Cancelled'
+        && newCancellation.reason in [
+          'Ordered by mistake',
+          'Found a better price',
+          'Delivery taking too long',
+          'Want to change the product',
+          'Ordered the wrong product',
+          'Other'
+        ]
+        && newCancellation.cancelledBy == request.auth.uid
+        && newCancellation.cancelledAt is timestamp
+        && request.resource.data.itemCancellationAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            'originalPricing' in resource.data
+            && request.resource.data.originalPricing
+              == resource.data.originalPricing
+          )
+          ||
+          (
+            !('originalPricing' in resource.data)
+            && request.resource.data.originalPricing is map
+            && request.resource.data.originalPricing.keys().hasAll([
+              'subtotal',
+              'shipping',
+              'discount',
+              'total'
+            ])
+            && request.resource.data.originalPricing.keys().hasOnly([
+              'subtotal',
+              'shipping',
+              'discount',
+              'total'
+            ])
+            && request.resource.data.originalPricing.subtotal
+              == resource.data.get('subtotal', 0)
+            && request.resource.data.originalPricing.shipping
+              == resource.data.get('shipping', 0)
+            && request.resource.data.originalPricing.discount
+              == resource.data.get('discount', 0)
+            && request.resource.data.originalPricing.total
+              == resource.data.get('total', 0)
+          )
+        )
+        && (
+          (
+            nextIndexes.size() == resource.data.products.size()
+            && request.resource.data.orderStatus == 'Cancelled'
+            && request.resource.data.cancellationReason
+              == 'All items cancelled individually'
+            && request.resource.data.cancelledAt == request.time
+          )
+          ||
+          (
+            nextIndexes.size() < resource.data.products.size()
+            && request.resource.data.orderStatus
+              == resource.data.orderStatus
+            && request.resource.data.get('cancellationReason', null)
+              == resource.data.get('cancellationReason', null)
+            && request.resource.data.get('cancelledAt', null)
+              == resource.data.get('cancelledAt', null)
+          )
+        );
+    }
+
     function canCustomerCancelOrder() {
       return isSignedIn()
         && resource.data.userId == request.auth.uid
+        && hasUnchangedServerManagedItemCancellationData()
         && resource.data.orderStatus in [
           'Order Placed',
           'Order Confirmed',
@@ -303,7 +504,11 @@ service cloud.firestore {
         && getAfter(quotationPath).data.userId == request.auth.uid
         && getAfter(quotationPath).data.customerDecision == decision
         && getAfter(quotationPath).data.customerDecisionBy == request.auth.uid
-        && getAfter(quotationPath).data.customerDecisionAt == request.time;
+        && getAfter(quotationPath).data.customerDecisionAt == request.time
+        && (
+          decision != 'rejected'
+          || getAfter(quotationPath).data.status == 'Rejected by Customer'
+        );
     }
 
     function isValidBulkQuotationDecisionNotification(notificationId) {
@@ -320,7 +525,11 @@ service cloud.firestore {
         && getAfter(bulkPath).data.userId == request.auth.uid
         && getAfter(bulkPath).data.customerDecision == decision
         && getAfter(bulkPath).data.customerDecisionBy == request.auth.uid
-        && getAfter(bulkPath).data.customerDecisionAt == request.time;
+        && getAfter(bulkPath).data.customerDecisionAt == request.time
+        && (
+          decision != 'rejected'
+          || getAfter(bulkPath).data.status == 'Rejected by Customer'
+        );
     }
 
     function isValidQuotationDecisionNotification(notificationId) {
@@ -388,6 +597,7 @@ service cloud.firestore {
             'customerDecision',
             'customerDecisionBy',
             'customerDecisionAt',
+            'status',
             'createdOrderId',
             'acceptedOrderTotal',
             'orderCreatedAt',
@@ -406,6 +616,7 @@ service cloud.firestore {
         && (
           (
             request.resource.data.customerDecision == 'rejected'
+            && request.resource.data.status == 'Rejected by Customer'
             && (
               !('createdOrderId' in request.resource.data)
               || request.resource.data.createdOrderId == null
@@ -414,6 +625,7 @@ service cloud.firestore {
           ||
           (
             request.resource.data.customerDecision == 'accepted'
+            && request.resource.data.status == resource.data.status
             && request.resource.data.createdOrderId is string
             && request.resource.data.acceptedOrderTotal is number
             && request.resource.data.orderCreatedAt == request.time
@@ -531,7 +743,8 @@ service cloud.firestore {
 
       allow update: if isAdmin()
         || canCompleteQuotationCheckout()
-        || canCustomerCancelOrder();
+        || canCustomerCancelOrder()
+        || canCustomerCancelOrderItem();
 
       allow delete: if isAdmin();
     }

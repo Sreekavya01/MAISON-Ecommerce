@@ -129,6 +129,24 @@ const getProductId = (product) => {
     : String(productId).trim();
 };
 
+const getItemCancellations = (order) =>
+  Array.isArray(order?.itemCancellations) ? order.itemCancellations : [];
+
+const getCancelledItemIndexes = (order) =>
+  new Set(
+    getItemCancellations(order)
+      .map((cancellation) => Number(cancellation?.itemIndex))
+      .filter((itemIndex) => Number.isInteger(itemIndex) && itemIndex >= 0)
+  );
+
+const getActiveOrderProducts = (order) => {
+  const cancelledIndexes = getCancelledItemIndexes(order);
+
+  return (Array.isArray(order?.products) ? order.products : []).filter(
+    (_, itemIndex) => !cancelledIndexes.has(itemIndex)
+  );
+};
+
 const legacyReviewCoversProduct = (review, productId) => {
   if (!review) return false;
 
@@ -145,7 +163,7 @@ const legacyReviewCoversProduct = (review, productId) => {
 
 const reviewsCoverAllOrderProducts = (order, reviews) => {
   const productIds = [
-    ...new Set((order.products || []).map(getProductId).filter(Boolean)),
+    ...new Set(getActiveOrderProducts(order).map(getProductId).filter(Boolean)),
   ];
 
   return productIds.length > 0 && productIds.every((productId) =>
@@ -219,7 +237,7 @@ exports.submitProductReview = onCall(async (request) => {
       );
     }
 
-    const reviewedProduct = (order.products || []).find(
+    const reviewedProduct = getActiveOrderProducts(order).find(
       (product) => getProductId(product) === productId
     );
 
@@ -395,10 +413,7 @@ exports.sendShippingUpdateEmail = onCall(
       order.customer?.name ||
       'Customer'
     );
-    const productNames = (Array.isArray(order.products)
-      ? order.products
-      : []
-    )
+    const productNames = getActiveOrderProducts(order)
       .map((product) => escapeHtml(product.name || 'MAISON product'))
       .filter(Boolean)
       .join(', ');
@@ -670,6 +685,19 @@ const notifyQuotationDecision = async ({
   const reference = shortReference(referencePrefix, requestId);
   const accepted = decision === 'accepted';
 
+  // Keep older clients consistent with the current customer-rejection
+  // contract. Current clients write this status in the same transaction as
+  // the decision and notification, so this is normally a no-op.
+  if (!accepted && after.status !== 'Rejected by Customer') {
+    await event.data.after.ref.set(
+      {
+        status: 'Rejected by Customer',
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
   await createNotificationOnce(
     `quotation_decision_${sourceCollection}_${requestId}_${decision}`,
     {
@@ -832,7 +860,7 @@ const sendFeedbackEmail = async ({ order, orderId }) => {
     order.customer?.fullName || order.customer?.name || 'Customer'
   );
   const orderReference = escapeHtml(order.orderId || orderId);
-  const productNames = (order.products || [])
+  const productNames = getActiveOrderProducts(order)
     .map((product) => escapeHtml(product.name || 'MAISON product'))
     .slice(0, 5)
     .join(', ');

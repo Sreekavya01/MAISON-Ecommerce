@@ -461,17 +461,85 @@
   padding: 15px 0;
   border-top: 1px solid #EEECE7;
   border-bottom: 1px solid #EEECE7;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
+  display: grid;
+  gap: 12px;
 }
 
-.account-order-products > div {
+.account-order-product-group-title {
+  color: #43814c;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.account-order-product-group-title.cancelled {
+  margin-top: 5px;
+  color: #a83232;
+}
+
+.account-order-product-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 10px;
+  border: 1px solid #eeece7;
+  background: #ffffff;
   color: #4D5560;
   font-size: 12px;
+}
+
+.account-order-product-row.cancelled {
+  border-color: #f0d2d2;
+  background: #fffafa;
+}
+
+.account-order-product-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.account-order-product-copy > span,
+.account-order-product-copy > small {
+  display: block;
+}
+
+.account-item-cancellation-reason {
+  margin-top: 4px;
+  color: #9a5555;
+}
+
+.account-cancel-item-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e7bcbc;
+  color: #a83232;
+  background: #fff5f5;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.account-cancel-item-button:hover {
+  color: #ffffff;
+  background: #a83232;
+}
+
+.account-item-cancelled-badge {
+  padding: 6px 9px;
+  color: #a83232;
+  background: #fce8e8;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.account-item-cancel-section {
+  border: 1px solid #e7bcbc;
+  background: #fffafa;
 }
 
 .account-order-products img {
@@ -1450,6 +1518,19 @@
 }
 
 @media (max-width: 750px) {
+
+  .account-order-product-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .account-order-product-copy {
+    flex: 1 1 calc(100% - 68px);
+  }
+
+  .account-cancel-item-button {
+    margin-left: 58px;
+  }
   .account-hero {
     min-height: 190px;
     padding: 40px 6%;

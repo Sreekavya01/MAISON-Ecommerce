@@ -174,6 +174,12 @@ export const buildQuotationOrder = ({
     discount,
     discountPercent: roundMoney(quotation.finalDiscountPercent),
     total: finalTotal,
+    originalPricing: {
+      subtotal,
+      shipping: 0,
+      discount,
+      total: finalTotal,
+    },
     invoice: {
       number: `MSN-${now.getFullYear()}-${orderId
         .replace(/[^a-z0-9]/gi, '')
