@@ -30,6 +30,7 @@ import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../firebase';
 import toast from 'react-hot-toast';
 import { splitOrderItems } from '../utils/orderItems';
+import { recordDeliveredPurchaseStats } from '../utils/productActivity';
 
 import './ShippingManagement.css';
 
@@ -556,6 +557,19 @@ function ShippingManagement() {
       );
 
       toast.success('Shipment status updated successfully.');
+
+      if (newStatus === 'Delivered') {
+        const purchaseStats = await recordDeliveredPurchaseStats(
+          shipment.firestoreId,
+          shipment.activeItems
+        );
+
+        if (purchaseStats.error) {
+          toast.error(
+            'Status saved, but purchase popularity could not be updated.'
+          );
+        }
+      }
 
       if (['Shipped', 'Delivered'].includes(newStatus)) {
         const emailResult =

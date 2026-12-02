@@ -2,7 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, getDocs } from 'firebase/firestore';
+import {
+  collection,
+  onSnapshot,
+  query,
+  where,
+} from 'firebase/firestore';
 
 import {
   ArrowRight,
@@ -40,6 +45,8 @@ import {
 import SEO from '../components/SEO';
 import ProductRating from '../components/ProductRating';
 import usePublishedReviews from '../hooks/usePublishedReviews';
+import { getActivityDateKey } from '../utils/productActivity';
+import { splitOrderItems } from '../utils/orderItems';
 
 import './Home.css';
 import './GoogleReviews.css';
@@ -210,6 +217,34 @@ const getDiscount = (product) => {
   return 0;
 };
 
+const recommendationValue = (value) =>
+  String(value || '').trim().toLowerCase();
+
+const getProductReference = (item) => {
+  const product = item?.product || item || {};
+
+  return {
+    id: product.id ?? product.productId ?? item?.productId,
+    category: product.category,
+    brand: product.brand,
+    price: Number(product.price) || 0,
+  };
+};
+
+const addPreference = (preferences, value, weight) => {
+  const key = recommendationValue(value);
+
+  if (!key) return;
+
+  preferences.set(key, (preferences.get(key) || 0) + weight);
+};
+
+const scorePreference = (preferences, value) => {
+  const key = recommendationValue(value);
+
+  return key ? preferences.get(key) || 0 : 0;
+};
+
 function HomeProductCard({
   product,
   wishlist,
@@ -317,6 +352,7 @@ function ProductShelf({
   onAddToCart,
   onToggleWishlist,
   tone = 'light',
+  emptyMessage = '',
 }) {
   const shelfRef = useRef(null);
 
@@ -327,7 +363,7 @@ function ProductShelf({
     });
   };
 
-  if (!products.length) return null;
+  if (!products.length && !emptyMessage) return null;
 
   return (
     <section id={id} className={`product-shelf product-shelf-${tone}`}>
@@ -362,22 +398,31 @@ function ProductShelf({
         </div>
       </div>
 
-      <div className="product-shelf-track" ref={shelfRef}>
-        {products.map((product) => (
-          <HomeProductCard
-            key={`${title}-${product.id}`}
-            product={product}
-            wishlist={wishlist}
-            onAddToCart={onAddToCart}
-            onToggleWishlist={onToggleWishlist}
-          />
-        ))}
-      </div>
+      {products.length ? (
+        <div className="product-shelf-track" ref={shelfRef}>
+          {products.map((product) => (
+            <HomeProductCard
+              key={`${title}-${product.id}`}
+              product={product}
+              wishlist={wishlist}
+              onAddToCart={onAddToCart}
+              onToggleWishlist={onToggleWishlist}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="product-shelf-empty">{emptyMessage}</p>
+      )}
     </section>
   );
 }
 
-function Home({ onAddToCart, wishlist = [], onToggleWishlist }) {
+function Home({
+  cart = [],
+  onAddToCart,
+  wishlist = [],
+  onToggleWishlist,
+}) {
   const { getProductReviewSummary } = usePublishedReviews();
   const location = useLocation();
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -387,6 +432,12 @@ function Home({ onAddToCart, wishlist = [], onToggleWishlist }) {
   const [recentlyViewed, setRecentlyViewed] = useState(
     getLocalRecentlyViewed().map(normalizeProduct)
   );
+  const [productActivity, setProductActivity] = useState([]);
+  const [customerSignals, setCustomerSignals] = useState({
+    userId: null,
+    activityEvents: [],
+    orders: [],
+  });
 
   useEffect(() => {
     if (location.hash !== '#special-offers') return undefined;
@@ -412,31 +463,139 @@ function Home({ onAddToCart, wishlist = [], onToggleWishlist }) {
   }, []);
 
   useEffect(() => {
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - 30);
+    const activityQuery = query(
+      collection(db, 'productStatsDaily'),
+      where('activityDate', '>=', getActivityDateKey(cutoff))
+    );
+
+    return onSnapshot(
+      activityQuery,
+      (snapshot) => {
+        setProductActivity(
+          snapshot.docs.map((activityDocument) => activityDocument.data())
+        );
+      },
+      (error) => {
+        console.error('Product activity loading error:', error);
+        setProductActivity([]);
+      }
+    );
+  }, []);
+
+  useEffect(() => {
     let active = true;
 
-    const loadProducts = async () => {
+    const loadProducts = () => {
       try {
-        const snapshot = await getDocs(collection(db, 'products'));
+        return onSnapshot(
+          collection(db, 'products'),
+          (snapshot) => {
+            if (!active) return;
 
-        if (active && !snapshot.empty) {
-          setProductList(
-            snapshot.docs.map((productDocument) =>
-              normalizeProduct({
-                id: productDocument.id,
-                ...productDocument.data(),
-              })
-            )
-          );
-        }
+            setProductList(
+              snapshot.empty
+                ? localProducts.map(normalizeProduct)
+                : snapshot.docs.map((productDocument) =>
+                    normalizeProduct({
+                      ...productDocument.data(),
+                      id: productDocument.id,
+                    })
+                  )
+            );
+          },
+          (error) => {
+            console.error('Homepage product loading error:', error);
+          }
+        );
       } catch (error) {
         console.error('Homepage product loading error:', error);
+        return null;
       }
     };
 
-    loadProducts();
+    const unsubscribe = loadProducts();
 
     return () => {
       active = false;
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let stopActivityListener = () => {};
+    let stopOrderListener = () => {};
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      stopActivityListener();
+      stopOrderListener();
+      stopActivityListener = () => {};
+      stopOrderListener = () => {};
+
+      if (!user) {
+        if (active) {
+          setCustomerSignals({ userId: null, activityEvents: [], orders: [] });
+        }
+        return;
+      }
+
+      if (active) {
+        setCustomerSignals({ userId: user.uid, activityEvents: [], orders: [] });
+      }
+
+      stopActivityListener = onSnapshot(
+        query(
+          collection(db, 'activityEvents'),
+          where('userId', '==', user.uid)
+        ),
+        (snapshot) => {
+          if (!active) return;
+
+          setCustomerSignals((previous) => ({
+            ...previous,
+            userId: user.uid,
+            activityEvents: snapshot.docs.map((activityDocument) =>
+              activityDocument.data()
+            ),
+          }));
+        },
+        (error) => {
+          console.error('Customer activity recommendation error:', error);
+        }
+      );
+
+      if (!user.isAnonymous) {
+        stopOrderListener = onSnapshot(
+          query(
+            collection(db, 'orders'),
+            where('userId', '==', user.uid)
+          ),
+          (snapshot) => {
+            if (!active) return;
+
+            setCustomerSignals((previous) => ({
+              ...previous,
+              userId: user.uid,
+              orders: snapshot.docs.map((orderDocument) =>
+                orderDocument.data()
+              ),
+            }));
+          },
+          (error) => {
+            console.error('Customer order recommendation error:', error);
+          }
+        );
+      }
+
+    });
+
+    return () => {
+      active = false;
+      stopActivityListener();
+      stopOrderListener();
+      unsubscribe();
     };
   }, []);
 
@@ -470,34 +629,218 @@ function Home({ onAddToCart, wishlist = [], onToggleWishlist }) {
         );
       }
     );
-    const byReviews = [...productList].sort(
-      (first, second) => {
-        const firstSummary = getProductReviewSummary(first.id);
-        const secondSummary = getProductReviewSummary(second.id);
-
-        return (
-          secondSummary.reviewCount - firstSummary.reviewCount ||
-          Number(secondSummary.averageRating || 0) -
-            Number(firstSummary.averageRating || 0)
-        );
-      }
-    );
     const saleProducts = productList.filter(
       (product) => getDiscount(product) > 0
     );
 
+    const today = new Date();
+    const activityByProduct = new Map();
+
+    productActivity.forEach((activity) => {
+      if (!activity.productId || !activity.activityDate) return;
+
+      const activityDate = new Date(`${activity.activityDate}T00:00:00Z`);
+      const ageDays = Math.max(
+        0,
+        (Date.UTC(
+          today.getUTCFullYear(),
+          today.getUTCMonth(),
+          today.getUTCDate()
+        ) - activityDate.getTime()) /
+          86400000
+      );
+      const recencyWeight = Math.exp(-ageDays / 14);
+      const activityScore =
+        (Number(activity.viewCount) || 0) * 1 +
+        (Number(activity.cartAddCount) || 0) * 4 +
+        (Number(activity.wishlistAddCount) || 0) * 3 +
+        (Number(activity.purchasedQuantity) || 0) * 8;
+      const currentScore = activityByProduct.get(String(activity.productId)) || 0;
+
+      activityByProduct.set(
+        String(activity.productId),
+        currentScore + activityScore * recencyWeight
+      );
+    });
+
+    const byPopularity = [...productList].sort((first, second) => {
+      const firstSummary = getProductReviewSummary(first.id);
+      const secondSummary = getProductReviewSummary(second.id);
+      const firstActivityScore =
+        activityByProduct.get(String(first.id)) || 0;
+      const secondActivityScore =
+        activityByProduct.get(String(second.id)) || 0;
+      const firstScore =
+        firstActivityScore +
+        firstSummary.reviewCount * 2 +
+        Number(firstSummary.averageRating || 0) * 4;
+      const secondScore =
+        secondActivityScore +
+        secondSummary.reviewCount * 2 +
+        Number(secondSummary.averageRating || 0) * 4;
+
+      return (
+        secondScore - firstScore ||
+        secondActivityScore - firstActivityScore ||
+        secondSummary.reviewCount - firstSummary.reviewCount ||
+        Number(secondSummary.averageRating || 0) -
+          Number(firstSummary.averageRating || 0)
+      );
+    });
+
+    const productById = new Map(
+      productList.map((product) => [String(product.id), product])
+    );
+    const customerProductScores = new Map();
+    const categoryPreferences = new Map();
+    const brandPreferences = new Map();
+    const exploredPrices = [];
+    const purchasedProductIds = new Set();
+    const hasCustomerHistory =
+      customerSignals.activityEvents.length > 0 ||
+      wishlist.length > 0 ||
+      cart.length > 0 ||
+      customerSignals.orders.length > 0 ||
+      recentlyViewed.length > 0;
+
+    const recordCustomerInterest = (item, weight) => {
+      const reference = getProductReference(item);
+      const product = productById.get(String(reference.id)) || item?.product || item;
+
+      if (!reference.id) return;
+
+      const productKey = String(reference.id);
+      customerProductScores.set(
+        productKey,
+        (customerProductScores.get(productKey) || 0) + weight
+      );
+      addPreference(
+        categoryPreferences,
+        product?.category || reference.category,
+        weight
+      );
+      addPreference(
+        brandPreferences,
+        product?.brand || reference.brand,
+        weight
+      );
+
+      const price = Number(product?.price || reference.price) || 0;
+
+      if (price > 0) exploredPrices.push(price);
+    };
+
+    customerSignals.activityEvents.forEach((event) => {
+      const eventWeight = {
+        view: 2,
+        wishlist_add: 5,
+        cart_add: 6,
+      }[event.type];
+
+      if (eventWeight) recordCustomerInterest(event, eventWeight);
+    });
+
+    recentlyViewed.forEach((product) => recordCustomerInterest(product, 2));
+    wishlist.forEach((product) => recordCustomerInterest(product, 5));
+    cart.forEach((product) => recordCustomerInterest(product, 6));
+
+    customerSignals.orders.forEach((order) => {
+      const deliveredAndPaid =
+        order.orderStatus === 'Delivered' &&
+        ['Paid', 'Due on delivery'].includes(order.paymentStatus) &&
+        !order.cancelledAt;
+
+      if (!deliveredAndPaid) return;
+
+      splitOrderItems(order).activeItems.forEach(({ product, itemIndex }) => {
+        if (
+          Array.isArray(order.cancelledItemIndexes) &&
+          order.cancelledItemIndexes.includes(itemIndex)
+        ) {
+          return;
+        }
+
+        const reference = getProductReference(product);
+
+        if (reference.id) purchasedProductIds.add(String(reference.id));
+        recordCustomerInterest(product, 4);
+      });
+    });
+
+    const averageCustomerPrice = exploredPrices.length
+      ? exploredPrices.reduce((total, price) => total + price, 0) /
+        exploredPrices.length
+      : 0;
+
+    const personalizedRecommendations = [...productList]
+      .filter(
+        (product) =>
+          Number(product.stock) > 0 &&
+          !purchasedProductIds.has(String(product.id))
+      )
+      .map((product) => {
+        const productKey = String(product.id);
+        const directInterest = customerProductScores.get(productKey) || 0;
+        const categoryScore =
+          scorePreference(categoryPreferences, product.category) * 3;
+        const brandScore = scorePreference(brandPreferences, product.brand) * 2;
+        const priceScore = averageCustomerPrice
+          ? Math.max(
+              0,
+              4 -
+                (Math.abs(product.price - averageCustomerPrice) /
+                  averageCustomerPrice) *
+                  4
+            )
+          : 0;
+        const globalScore = activityByProduct.get(productKey) || 0;
+        const reviewSummary = getProductReviewSummary(product.id);
+        const qualityScore =
+          reviewSummary.reviewCount * 2 +
+          Number(reviewSummary.averageRating || 0) * 4;
+        const fallbackScore = globalScore + qualityScore;
+        const score = hasCustomerHistory
+          ? directInterest + categoryScore + brandScore + priceScore + fallbackScore * 0.35
+          : fallbackScore;
+
+        return { product, score };
+      })
+      .sort(
+        (first, second) =>
+          second.score - first.score ||
+          String(first.product.id).localeCompare(String(second.product.id))
+      )
+      .map(({ product }) => product)
+      .filter(
+        (product, index, recommendations) =>
+          recommendations.findIndex(
+            (candidate) => String(candidate.id) === String(product.id)
+          ) === index
+      )
+      .slice(0, 10);
+
     return {
       bestSellers: byRating.slice(0, 10),
-      featured: productList.slice(0, 10),
-      trending: byReviews.slice(0, 10),
-      recommended: [
-        ...productList.slice(4),
-        ...productList.slice(0, 4),
-      ].slice(0, 10),
+      featured: productList.filter((product) => product.isFeatured === true),
+      trending: byPopularity.slice(0, 10),
+      recommended: personalizedRecommendations,
+      recommendationMessage: personalizedRecommendations.length
+        ? ''
+        : hasCustomerHistory
+          ? 'We could not find an available product match yet. Explore the full MAISON collection for more options.'
+          : 'Explore the MAISON collection to start building recommendations for you.',
       newArrivals: [...productList].reverse().slice(0, 10),
       offers: (saleProducts.length ? saleProducts : byRating).slice(0, 10),
     };
-  }, [getProductReviewSummary, productList]);
+  }, [
+    cart,
+    customerSignals,
+    getProductReviewSummary,
+    productActivity,
+    productList,
+    recentlyViewed,
+    wishlist,
+  ]);
 
   const activeSlide = heroSlides[currentSlide];
 
@@ -671,6 +1014,7 @@ function Home({ onAddToCart, wishlist = [], onToggleWishlist }) {
         onAddToCart={onAddToCart}
         onToggleWishlist={onToggleWishlist}
         tone="cream"
+        emptyMessage={shelves.recommendationMessage}
       />
 
       <section className="home-promo-strip">

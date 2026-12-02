@@ -22,6 +22,7 @@ import { applyCuratedProductMedia, categories } from '../data/products';
 import SEO from '../components/SEO';
 import ProductRating from '../components/ProductRating';
 import usePublishedReviews from '../hooks/usePublishedReviews';
+import { getProductSearchScore } from '../utils/productSearch';
 
 import './Shop.css';
 
@@ -456,21 +457,13 @@ function Shop({ onAddToCart, wishlist = [], onToggleWishlist }) {
     const results = categoryProducts.filter((product) => {
       const productColours = getProductColours(product);
       const productSizes = getProductSizes(product);
-      const searchableContent = [
-        product.name,
-        product.category,
-        product.description,
-        ...productColours,
-        ...productSizes,
-      ]
-        .join(' ')
-        .toLowerCase();
 
       const price = Number(product.price) || 0;
       const { averageRating } = getProductReviewSummary(product.id);
       const stock = Number(product.stock) || 0;
 
-      const matchesSearch = !search || searchableContent.includes(search);
+      const matchesSearch =
+        !search || getProductSearchScore(product, search) > 0;
       const matchesPrice =
         price >= selectedPriceRange.min && price <= selectedPriceRange.max;
       const matchesRating =
@@ -494,6 +487,14 @@ function Shop({ onAddToCart, wishlist = [], onToggleWishlist }) {
     });
 
     return [...results].sort((first, second) => {
+      if (search) {
+        const relevanceDifference =
+          getProductSearchScore(second, search) -
+          getProductSearchScore(first, search);
+
+        if (relevanceDifference !== 0) return relevanceDifference;
+      }
+
       if (sortOrder === 'low') return first.price - second.price;
       if (sortOrder === 'high') return second.price - first.price;
       if (sortOrder === 'rating') {

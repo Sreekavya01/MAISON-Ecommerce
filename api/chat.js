@@ -1,6 +1,8 @@
 const MAX_MESSAGES = 12;
 const MAX_CATALOG_PRODUCTS = 60;
 const MAX_ORDER_SUMMARIES = 10;
+const NVIDIA_CHAT_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const NVIDIA_REQUEST_TIMEOUT_MS = 30000;
 
 const cleanText = (value, maximumLength) =>
   String(value || '').trim().slice(0, maximumLength);
@@ -161,7 +163,7 @@ const sanitizeCustomerContext = (customerContext) => {
 };
 
 const extractProductIds = (reply, catalog) => {
-  const markerPattern = /\[\[PRODUCTS:([^\]]*)\]\]/gi;
+  const markerPattern = /\[\[\s*PRODUCTS\s*:\s*([^\]]*?)\s*\]\]/gi;
   const matches = [...String(reply || '').matchAll(markerPattern)];
   const lastMarker = matches.at(-1)?.[1] || '';
   const availableProductIds = new Set(
@@ -172,7 +174,13 @@ const extractProductIds = (reply, catalog) => {
 
   const productIds = lastMarker
     .split(',')
-    .map((productId) => productId.trim().replace(/^['"]|['"]$/g, ''))
+    .map((productId) =>
+      productId
+        .trim()
+        .replace(/^[-*\s]+/, '')
+        .replace(/^['"`]|['"`]$/g, '')
+        .trim()
+    )
     .filter((productId, index, allIds) =>
       productId &&
       availableProductIds.has(productId) &&
@@ -198,8 +206,8 @@ export default async function handler(req, res) {
 
   try {
     if (!apiKey) {
-      return res.status(500).json({
-        error: 'NVIDIA API key is not configured.',
+      return res.status(503).json({
+        error: 'StyleMate is not configured on this server. Set NVIDIA_API_KEY in the server environment.',
       });
     }
 
@@ -281,9 +289,15 @@ SIGNED-IN CUSTOMER ORDER SUMMARY JSON
 ${JSON.stringify(safeCustomerContext)}`,
     };
 
-    const response = await fetch(
-      'https://integrate.api.nvidia.com/v1/chat/completions',
-      {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      NVIDIA_REQUEST_TIMEOUT_MS
+    );
+    let response;
+
+    try {
+      response = await fetch(NVIDIA_CHAT_URL, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -294,14 +308,26 @@ ${JSON.stringify(safeCustomerContext)}`,
           model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
           messages: [systemMessage, ...nvidiaMessages],
           temperature: 0.5,
+          top_p: 0.95,
           max_tokens: 1024,
           chat_template_kwargs: {
             enable_thinking: false,
           },
           stream: false,
         }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        return res.status(504).json({
+          error: 'StyleMate took too long to respond. Please try again.',
+        });
       }
-    );
+
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     const rawBody = await response.text();
     let data = {};

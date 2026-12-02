@@ -24,6 +24,7 @@ import {
 } from 'firebase/firestore';
 
 import { auth, db } from './firebase';
+import { recordProductActivity } from './utils/productActivity';
 
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -211,6 +212,7 @@ function AppContent({
           path="/"
           element={
             <Home
+              cart={cart}
               onAddToCart={addToCart}
               wishlist={wishlist}
               onToggleWishlist={toggleWishlist}
@@ -222,6 +224,7 @@ function AppContent({
           path="/home"
           element={
             <Home
+              cart={cart}
               onAddToCart={addToCart}
               wishlist={wishlist}
               onToggleWishlist={toggleWishlist}
@@ -477,7 +480,7 @@ function App() {
       setCartLoading(true);
 
       try {
-        if (!user) {
+        if (!user || user.isAnonymous) {
           if (active) {
             setCart(getGuestCart());
           }
@@ -594,7 +597,7 @@ function App() {
   // SAVE GUEST CART
 
   useEffect(() => {
-    if (!cartLoading && !auth.currentUser) {
+    if (!cartLoading && (!auth.currentUser || auth.currentUser.isAnonymous)) {
       localStorage.setItem(
         CART_STORAGE_KEY,
         JSON.stringify(cart)
@@ -612,7 +615,7 @@ function App() {
       setWishlistLoading(true);
 
       try {
-        if (!user) {
+        if (!user || user.isAnonymous) {
           if (active) {
             setWishlist(getGuestWishlist());
           }
@@ -691,7 +694,10 @@ function App() {
   // SAVE GUEST WISHLIST
 
   useEffect(() => {
-    if (!wishlistLoading && !auth.currentUser) {
+    if (
+      !wishlistLoading &&
+      (!auth.currentUser || auth.currentUser.isAnonymous)
+    ) {
       localStorage.setItem(
         WISHLIST_STORAGE_KEY,
         JSON.stringify(wishlist)
@@ -710,7 +716,10 @@ function App() {
 
     const user = auth.currentUser;
 
-    if (!user) return;
+    if (!user || user.isAnonymous) {
+      await recordProductActivity(product.id, 'cart_add');
+      return;
+    }
 
     try {
       const productRef = doc(
@@ -734,6 +743,8 @@ function App() {
           lastActivityAt: serverTimestamp(),
         });
       });
+
+      await recordProductActivity(product.id, 'cart_add');
 
     } catch (error) {
       console.error('Add to cart error:', error);
@@ -761,7 +772,7 @@ function App() {
 
     const user = auth.currentUser;
 
-    if (!user) return;
+    if (!user || user.isAnonymous) return;
 
     try {
       const productRef = doc(
@@ -809,7 +820,7 @@ function App() {
 
     const user = auth.currentUser;
 
-    if (!user) return;
+    if (!user || user.isAnonymous) return;
 
     try {
       const cartRef = collection(
@@ -869,7 +880,10 @@ function App() {
 
     const user = auth.currentUser;
 
-    if (!user) return;
+    if (!user || user.isAnonymous) {
+      await recordProductActivity(product.id, 'wishlist_add');
+      return;
+    }
 
     try {
       await setDoc(
@@ -882,6 +896,8 @@ function App() {
         ),
         product
       );
+
+      await recordProductActivity(product.id, 'wishlist_add');
 
     } catch (error) {
       console.error('Add to wishlist error:', error);
@@ -901,7 +917,7 @@ function App() {
 
     const user = auth.currentUser;
 
-    if (!user) return;
+    if (!user || user.isAnonymous) return;
 
     try {
       await deleteDoc(

@@ -38,6 +38,9 @@ import toast from 'react-hot-toast';
 
 import './ProductManagement.css';
 
+const normalizeFeaturedValue = (value) =>
+  value === true || value === 'true';
+
 function ProductManagement() {
   const loadStarted = useRef(false);
 
@@ -61,6 +64,7 @@ function ProductManagement() {
     imageFit: 'cover',
     imageSize: 'medium',
     description: '',
+    isFeatured: false,
   };
 
   const [formData, setFormData] = useState(emptyForm);
@@ -86,6 +90,7 @@ function ProductManagement() {
 
             const newProduct = {
               ...productData,
+              isFeatured: false,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             };
@@ -110,8 +115,10 @@ function ProductManagement() {
 
         const loadedProducts = snapshot.docs.map((productDoc) =>
           applyCuratedProductMedia({
-            id: productDoc.id,
             ...productDoc.data(),
+            // The Firestore document ID must be authoritative. Some legacy
+            // product data may contain an `id` field of its own.
+            id: productDoc.id,
           })
         );
 
@@ -209,6 +216,7 @@ function ProductManagement() {
       imageFit: product.imageFit || 'cover',
       imageSize: product.imageSize || 'medium',
       description: product.description,
+      isFeatured: normalizeFeaturedValue(product.isFeatured),
     });
 
     setShowForm(true);
@@ -332,6 +340,8 @@ function ProductManagement() {
         ? editingProduct.colorImages
         : { Standard: formData.image };
 
+    const isFeatured = normalizeFeaturedValue(formData.isFeatured);
+
     const updatedProductData = {
       name: formData.name.trim(),
       category: formData.category,
@@ -344,6 +354,7 @@ function ProductManagement() {
       imageFit: formData.imageFit,
       imageSize: formData.imageSize,
       description: formData.description.trim(),
+      isFeatured,
       updatedAt: serverTimestamp(),
     };
 
@@ -988,6 +999,33 @@ function ProductManagement() {
                   required
                 />
               </div>
+
+              <label className="product-featured-toggle">
+                <span className="product-featured-toggle-copy">
+                  <strong>Featured Product</strong>
+                  <small>
+                    Show this product in the Featured Products section on the
+                    homepage.
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  name="isFeatured"
+                  checked={normalizeFeaturedValue(formData.isFeatured)}
+                  onChange={(event) =>
+                    setFormData((previous) => ({
+                      ...previous,
+                      isFeatured: event.target.checked,
+                    }))
+                  }
+                />
+                <span className="product-featured-switch" aria-hidden="true">
+                  <span />
+                </span>
+                <span className="product-featured-status">
+                  {normalizeFeaturedValue(formData.isFeatured) ? 'ON' : 'OFF'}
+                </span>
+              </label>
 
               <div className="product-form-actions">
 

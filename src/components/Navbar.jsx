@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot } from 'firebase/firestore';
 
 import {
   Heart,
@@ -17,8 +17,9 @@ import {
 } from 'lucide-react';
 
 import { auth, db } from '../firebase';
-import { categories, products } from '../data/products';
+import { applyCuratedProductMedia, categories, products } from '../data/products';
 import ProductRating from './ProductRating';
+import { rankProductsBySearch } from '../utils/productSearch';
 
 import './Navbar.css';
 
@@ -28,6 +29,7 @@ function Navbar({ cartCount = 0, wishlistCount = 0 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [catalogue, setCatalogue] = useState(products);
   const [currentUser, setCurrentUser] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
@@ -64,18 +66,44 @@ function Navbar({ cartCount = 0, wishlistCount = 0 }) {
     };
   }, []);
 
-  const filteredProducts = searchTerm.trim()
-    ? products
-        .filter((product) => {
-          const search = searchTerm.trim().toLowerCase();
+  useEffect(() => {
+    const unsubscribe = onSnapshot(
+      collection(db, 'products'),
+      (snapshot) => {
+        if (snapshot.empty) return;
 
-          return (
-            product.name.toLowerCase().includes(search) ||
-            product.category.toLowerCase().includes(search) ||
-            product.description.toLowerCase().includes(search)
-          );
-        })
-        .slice(0, 6)
+        setCatalogue(
+          snapshot.docs.map((productDocument) => {
+            const data = productDocument.data();
+            const images = Array.isArray(data.images) ? data.images : [];
+
+            return applyCuratedProductMedia({
+              ...data,
+              id: productDocument.id,
+              name: data.name || 'Unnamed Product',
+              category: data.category || 'Uncategorized',
+              description: data.description || '',
+              price: Number(data.price) || 0,
+              image:
+                data.image ||
+                data.priorityImage ||
+                data.imageUrl ||
+                images[0] ||
+                '',
+            });
+          })
+        );
+      },
+      (error) => {
+        console.error('Navbar search catalogue error:', error);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const filteredProducts = searchTerm.trim()
+    ? rankProductsBySearch(catalogue, searchTerm).slice(0, 6)
     : [];
 
   const closeAllMenus = () => {

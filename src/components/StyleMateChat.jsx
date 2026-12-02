@@ -24,6 +24,7 @@ import {
 
 import { auth, db } from '../firebase';
 import { applyCuratedProductMedia } from '../data/products';
+import { rankProductsBySearch } from '../utils/productSearch';
 
 import './StyleMateChat.css';
 
@@ -47,6 +48,32 @@ const quickPrompts = [
 
 const createMessageId = (role) =>
   `${role}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+const getProductMarkerMatches = (reply) => {
+  const markerPattern = /\[\[\s*PRODUCTS\s*:\s*([^\]]*?)\s*\]\]/gi;
+  return [...String(reply || '').matchAll(markerPattern)];
+};
+
+const extractProductIdsFromReply = (reply) => {
+  const lastMarker = getProductMarkerMatches(reply).at(-1)?.[1] || '';
+
+  return lastMarker
+    .split(',')
+    .map((productId) =>
+      productId
+        .trim()
+        .replace(/^[-*\s]+/, '')
+        .replace(/^['"`]|['"`]$/g, '')
+        .trim()
+    )
+    .filter(Boolean);
+};
+
+const removeProductMarkers = (reply) =>
+  String(reply || '').replace(
+    /\[\[\s*PRODUCTS\s*:\s*[^\]]*?\s*\]\]/gi,
+    ''
+  ).trim();
 
 const readStoredMessages = () => {
   try {
@@ -94,6 +121,10 @@ const normalizeProduct = (productDocument) => {
     name: String(curatedProduct.name || data.name || 'Unnamed product'),
     category: String(curatedProduct.category || data.category || 'Other'),
     description: String(curatedProduct.description || data.description || ''),
+    brand: String(curatedProduct.brand || data.brand || ''),
+    subcategory: String(curatedProduct.subcategory || data.subcategory || ''),
+    type: String(curatedProduct.type || data.type || ''),
+    gender: String(curatedProduct.gender || data.gender || ''),
     price: Number(curatedProduct.price ?? data.price) || 0,
     stock: Math.max(0, Number(curatedProduct.stock ?? data.stock) || 0),
     image:
@@ -109,6 +140,16 @@ const normalizeProduct = (productDocument) => {
     sizes: Array.isArray(curatedProduct.sizes)
       ? curatedProduct.sizes.filter(Boolean).map(String)
       : [],
+    keywords: Array.isArray(curatedProduct.keywords)
+      ? curatedProduct.keywords.filter(Boolean).map(String)
+      : Array.isArray(data.keywords)
+        ? data.keywords.filter(Boolean).map(String)
+        : [],
+    tags: Array.isArray(curatedProduct.tags)
+      ? curatedProduct.tags.filter(Boolean).map(String)
+      : Array.isArray(data.tags)
+        ? data.tags.filter(Boolean).map(String)
+        : [],
   };
 };
 
@@ -145,33 +186,42 @@ const canCancelOrder = (status) =>
   );
 
 function ProductRecommendation({ product }) {
-  const isAvailable = product.stock > 0;
-
   return (
-    <Link
-      to={`/product/${encodeURIComponent(product.id)}`}
-      className="stylemate-product-card"
-      aria-label={`View ${product.name}`}
-    >
+    <article className="stylemate-product-card">
       <div className="stylemate-product-image">
-        {product.image ? (
-          <img src={product.image} alt={product.name} loading="lazy" />
-        ) : (
-          <ShoppingBag size={24} aria-hidden="true" />
-        )}
+        <Link
+          to={`/product/${encodeURIComponent(product.id)}`}
+          aria-label={`View ${product.name}`}
+        >
+          {product.image ? (
+            <img src={product.image} alt={product.name} loading="lazy" />
+          ) : (
+            <ShoppingBag size={24} aria-hidden="true" />
+          )}
+        </Link>
       </div>
 
       <div className="stylemate-product-copy">
         <span>{product.category}</span>
-        <strong>{product.name}</strong>
+        <Link
+          to={`/product/${encodeURIComponent(product.id)}`}
+          className="stylemate-product-name"
+        >
+          {product.name}
+        </Link>
         <div>
           <b>{formatCurrency(product.price)}</b>
-          <small className={isAvailable ? '' : 'is-unavailable'}>
-            {isAvailable ? 'In stock' : 'Unavailable'}
-          </small>
+        </div>
+        <div className="stylemate-product-actions">
+          <Link
+            to={`/product/${encodeURIComponent(product.id)}`}
+            className="stylemate-view-product"
+          >
+            View product
+          </Link>
         </div>
       </div>
-    </Link>
+    </article>
   );
 }
 
@@ -197,6 +247,28 @@ function StyleMateChat() {
     () => new Map(catalogue.map((product) => [String(product.id), product])),
     [catalogue]
   );
+
+  const latestAssistantMessage = [...messages]
+    .reverse()
+    .find((message) => message.role === 'assistant');
+  const latestUserMessage = [...messages]
+    .reverse()
+    .find((message) => message.role === 'user');
+  const recommendedProducts = (latestAssistantMessage?.productIds || [])
+    .map((productId) => productsById.get(String(productId)))
+    .filter((product) => product?.stock > 0);
+
+  const fallbackProducts = recommendedProducts.length === 0 && latestAssistantMessage
+    ? rankProductsBySearch(
+        catalogue,
+        latestUserMessage?.content
+      )
+        .filter((product) => product.stock > 0)
+        .slice(0, 4)
+    : [];
+  const panelProducts = recommendedProducts.length > 0
+    ? recommendedProducts
+    : fallbackProducts;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -354,6 +426,11 @@ function StyleMateChat() {
 
     const controller = new AbortController();
     requestControllerRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 35000);
 
     try {
       const response = await fetch('/api/chat', {
@@ -381,24 +458,47 @@ function StyleMateChat() {
         throw new Error(data.error || 'StyleMate is temporarily unavailable.');
       }
 
-      const validProductIds = Array.isArray(data.productIds)
-        ? data.productIds
-            .map(String)
-            .filter((productId) => productsById.has(productId))
-            .slice(0, 4)
+      const rawReply = String(data.reply || 'How else can I help with your MAISON visit?');
+      const responseProductIds = Array.isArray(data.productIds)
+        ? data.productIds.map(String)
         : [];
+      const markerProductIds = extractProductIdsFromReply(rawReply);
+      // Keep the IDs with the message even if the Firestore snapshot is still
+      // loading. The panel resolves them against productsById on every render,
+      // so a catalogue update can populate the cards without another chat call.
+      const recommendedProductIds = [...new Set([
+        ...responseProductIds,
+        ...markerProductIds,
+      ])]
+        .slice(0, 4);
 
       setMessages((currentMessages) => [
         ...currentMessages,
         {
           id: createMessageId('assistant'),
           role: 'assistant',
-          content: String(data.reply || 'How else can I help with your MAISON visit?'),
-          productIds: validProductIds,
+          content: removeProductMarkers(rawReply) || 'How else can I help with your MAISON visit?',
+          productIds: recommendedProductIds,
         },
       ]);
     } catch (error) {
-      if (error.name === 'AbortError') return;
+      if (error.name === 'AbortError') {
+        if (timedOut) {
+          setMessages((currentMessages) => [
+            ...currentMessages,
+            {
+              id: createMessageId('assistant'),
+              role: 'assistant',
+              content:
+                'StyleMate took too long to respond. Please try again, or use the Help Centre for immediate shopping and order guidance.',
+              productIds: [],
+              isError: true,
+            },
+          ]);
+        }
+
+        return;
+      }
 
       console.error('StyleMate request error:', error);
       setMessages((currentMessages) => [
@@ -406,13 +506,14 @@ function StyleMateChat() {
         {
           id: createMessageId('assistant'),
           role: 'assistant',
-          content:
+          content: error.message ||
             'I could not connect to StyleMate just now. Please try again, or use the Help Centre for immediate order and shopping guidance.',
           productIds: [],
           isError: true,
         },
       ]);
     } finally {
+      window.clearTimeout(timeoutId);
       if (requestControllerRef.current === controller) {
         requestControllerRef.current = null;
         setIsTyping(false);
@@ -481,13 +582,9 @@ function StyleMateChat() {
             </span>
           </div>
 
-          <div className="stylemate-messages" aria-live="polite" aria-busy={isTyping}>
-            {messages.map((message) => {
-              const recommendedProducts = (message.productIds || [])
-                .map((productId) => productsById.get(String(productId)))
-                .filter(Boolean);
-
-              return (
+          <div className="stylemate-body">
+            <div className="stylemate-messages" aria-live="polite" aria-busy={isTyping}>
+              {messages.map((message) => (
                 <div
                   className={`stylemate-message-row is-${message.role}`}
                   key={message.id}
@@ -502,43 +599,60 @@ function StyleMateChat() {
                     <div className={`stylemate-bubble ${message.isError ? 'is-error' : ''}`}>
                       {message.content}
                     </div>
-
-                    {recommendedProducts.length > 0 && (
-                      <div className="stylemate-product-list" aria-label="Recommended MAISON products">
-                        {recommendedProducts.map((product) => (
-                          <ProductRecommendation product={product} key={product.id} />
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </div>
-              );
-            })}
+              ))}
 
-            {messages.length === 1 && (
-              <div className="stylemate-quick-prompts" aria-label="Suggested questions">
-                {quickPrompts.map((prompt) => (
-                  <button type="button" onClick={() => sendMessage(prompt)} key={prompt}>
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {isTyping && (
-              <div className="stylemate-message-row is-assistant">
-                <div className="stylemate-message-avatar" aria-hidden="true">
-                  <Bot size={16} />
+              {messages.length === 1 && (
+                <div className="stylemate-quick-prompts" aria-label="Suggested questions">
+                  {quickPrompts.map((prompt) => (
+                    <button type="button" onClick={() => sendMessage(prompt)} key={prompt}>
+                      {prompt}
+                    </button>
+                  ))}
                 </div>
-                <div className="stylemate-typing" aria-label="StyleMate is typing">
-                  <span />
-                  <span />
-                  <span />
+              )}
+
+              {isTyping && (
+                <div className="stylemate-message-row is-assistant">
+                  <div className="stylemate-message-avatar" aria-hidden="true">
+                    <Bot size={16} />
+                  </div>
+                  <div className="stylemate-typing" aria-label="StyleMate is typing">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+
+            <aside className="stylemate-recommendations" aria-label="StyleMate product recommendations">
+              <div className="stylemate-recommendations-heading">
+                <Sparkles size={15} />
+                <div>
+                  <strong>MAISON picks</strong>
+                  <span>{panelProducts.length ? 'Matched to your request' : 'Live catalogue'}</span>
                 </div>
               </div>
-            )}
 
-            <div ref={messagesEndRef} />
+              {panelProducts.length > 0 ? (
+                <div className="stylemate-product-list">
+                  {panelProducts.map((product) => (
+                    <ProductRecommendation
+                      product={product}
+                      key={product.id}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="stylemate-recommendations-empty">
+                  Ask StyleMate to find a product or build an outfit for you.
+                </p>
+              )}
+            </aside>
           </div>
 
           <nav className="stylemate-shortcuts" aria-label="MAISON customer help">

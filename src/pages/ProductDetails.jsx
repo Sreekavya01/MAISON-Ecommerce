@@ -39,6 +39,7 @@ import {
   products as localProducts,
 } from '../data/products';
 import { recordRecentlyViewed } from '../utils/recentlyViewed';
+import { recordProductActivity } from '../utils/productActivity';
 
 import toast from 'react-hot-toast';
 
@@ -125,8 +126,8 @@ function ProductDetails({
           const data = applyCuratedProductMedia(
             productSnapshot.exists()
               ? {
-                  id: productSnapshot.id,
                   ...productSnapshot.data(),
+                  id: productSnapshot.id,
                 }
               : localProduct
           );
@@ -136,8 +137,8 @@ function ProductDetails({
             : [];
 
           const loadedProduct = {
-            id: productSnapshot.exists() ? productSnapshot.id : localProduct.id,
             ...data,
+            id: productSnapshot.exists() ? productSnapshot.id : localProduct.id,
 
             price: Number(data.price) || 0,
             stock: Number(data.stock) || 0,
@@ -206,6 +207,7 @@ function ProductDetails({
   useEffect(() => {
     if (product) {
       recordRecentlyViewed(product);
+      recordProductActivity(product.id, 'view');
     }
   }, [product]);
 
