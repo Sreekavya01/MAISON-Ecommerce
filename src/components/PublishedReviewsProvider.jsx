@@ -124,6 +124,10 @@ function PublishedReviewsProvider({ children }) {
       summaryMap.set(productId, {
         averageRating: reviewCount > 0 ? totalRating / reviewCount : null,
         reviewCount,
+        ratingBreakdown: [5, 4, 3, 2, 1].reduce((breakdown, rating) => ({
+          ...breakdown,
+          [rating]: productReviews.filter((review) => review.rating === rating).length,
+        }), {}),
       });
     });
 
@@ -140,6 +144,7 @@ function PublishedReviewsProvider({ children }) {
       summariesByProduct.get(String(productId)) || {
         averageRating: null,
         reviewCount: 0,
+      ratingBreakdown: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
       },
     [summariesByProduct]
   );

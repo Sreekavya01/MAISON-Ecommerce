@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "emulators": ".\\functions\\node_modules\\.bin\\firebase.cmd emulators:start --only auth,firestore,functions",
+    "seed:review-emulator": "node scripts/seed-review-emulator.cjs",
+    "dev:api": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server/dev-api.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",

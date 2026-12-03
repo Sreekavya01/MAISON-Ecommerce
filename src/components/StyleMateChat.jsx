@@ -24,7 +24,7 @@ import {
 
 import { auth, db } from '../firebase';
 import { applyCuratedProductMedia } from '../data/products';
-import { rankProductsBySearch } from '../utils/productSearch';
+import { getBudgetLimit, selectProductsForBudget } from '../utils/productSearch';
 
 import './StyleMateChat.css';
 
@@ -40,6 +40,10 @@ const welcomeMessage = {
 };
 
 const quickPrompts = [
+  'Winter Outfits',
+  'Office Wear',
+  'Party Wear',
+  'Casual Wear',
   'Style me for the office under ₹3,000',
   'Find black pieces for a party look',
   'How can I track my order?',
@@ -136,7 +140,9 @@ const normalizeProduct = (productDocument) => {
       '',
     colors: Array.isArray(curatedProduct.colors)
       ? curatedProduct.colors.filter(Boolean).map(String)
-      : [],
+      : Array.isArray(data.colors)
+        ? data.colors.filter(Boolean).map(String)
+        : [data.color, data.colour].filter(Boolean).map(String),
     sizes: Array.isArray(curatedProduct.sizes)
       ? curatedProduct.sizes.filter(Boolean).map(String)
       : [],
@@ -150,6 +156,19 @@ const normalizeProduct = (productDocument) => {
       : Array.isArray(data.tags)
         ? data.tags.filter(Boolean).map(String)
         : [],
+    variants: Array.isArray(curatedProduct.variants)
+      ? curatedProduct.variants.filter(Boolean)
+      : Array.isArray(data.variants)
+        ? data.variants.filter(Boolean)
+        : [],
+    availableVariants: Array.isArray(data.availableVariants)
+      ? data.availableVariants.filter(Boolean).map(String)
+      : [],
+    color: data.color || '',
+    colour: data.colour || '',
+    colorImages: data.colorImages && typeof data.colorImages === 'object'
+      ? data.colorImages
+      : {},
   };
 };
 
@@ -159,6 +178,74 @@ const formatCurrency = (amount) =>
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(Number(amount) || 0);
+
+const getNamedProductMatches = (reply, products) => {
+  const replyText = String(reply || '').toLocaleLowerCase();
+
+  return products
+    .filter((product) => product?.stock > 0 && product?.name)
+    .filter((product) => replyText.includes(String(product.name).toLocaleLowerCase()))
+    .slice(0, 4);
+};
+
+const fitProductsToBudget = (products, request) => {
+  const budget = getBudgetLimit(request);
+
+  if (!budget) return products.slice(0, 4);
+
+  let remaining = budget;
+  return products
+    .filter((product) => {
+      const price = Number(product.price);
+
+      if (!Number.isFinite(price) || price < 0 || price > remaining) return false;
+
+      remaining -= price;
+      return true;
+    })
+    .slice(0, 4);
+};
+
+const getIntentFallbackProducts = (products, request) => {
+  const requestText = String(request || '').toLocaleLowerCase();
+  const intentTerms = requestText.includes('winter')
+    ? ['winter', 'coat', 'jacket', 'boot', 'knit', 'sweater', 'scarf', 'layer']
+    : requestText.includes('office') || requestText.includes('formal')
+      ? ['office', 'formal', 'blazer', 'suit', 'loafer', 'shirt', 'trouser']
+      : requestText.includes('party')
+        ? ['party', 'dress', 'heel', 'clutch', 'skirt', 'gown']
+        : requestText.includes('casual')
+          ? ['casual', 'everyday', 'sneaker', 'shirt', 'jean', 'tee']
+          : [];
+
+  if (intentTerms.length === 0) return [];
+
+  const searchableProducts = products.filter((product) => product?.stock > 0);
+  const preferredProducts = searchableProducts.filter((product) => {
+    const productText = [
+      product.name,
+      product.category,
+      product.description,
+      product.subcategory,
+      product.type,
+      ...(product.keywords || []),
+      ...(product.tags || []),
+    ].join(' ').toLocaleLowerCase();
+
+    return intentTerms.some((term) => productText.includes(term));
+  });
+  const fashionProducts = searchableProducts.filter((product) =>
+    /fashion|footwear|accessor|bag/i.test(product.category)
+  );
+
+  return fitProductsToBudget(
+    [...preferredProducts, ...fashionProducts, ...searchableProducts]
+      .filter((product, index, allProducts) =>
+        allProducts.findIndex((candidate) => String(candidate.id) === String(product.id)) === index
+      ),
+    request
+  );
+};
 
 const getOrderTime = (order) => {
   const value = order.createdAt || order.updatedAt;
@@ -238,7 +325,6 @@ function StyleMateChat() {
   const [ordersStatus, setOrdersStatus] = useState(
     auth.currentUser ? 'loading' : 'signed-out'
   );
-
   const inputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const requestControllerRef = useRef(null);
@@ -254,21 +340,38 @@ function StyleMateChat() {
   const latestUserMessage = [...messages]
     .reverse()
     .find((message) => message.role === 'user');
-  const recommendedProducts = (latestAssistantMessage?.productIds || [])
+  const idMatches = (latestAssistantMessage?.productIds || [])
     .map((productId) => productsById.get(String(productId)))
     .filter((product) => product?.stock > 0);
 
+  const namedMatches = latestAssistantMessage
+    ? getNamedProductMatches(latestAssistantMessage.content, catalogue)
+    : [];
+
+  const recommendedCandidates = [...idMatches, ...namedMatches]
+    .filter(
+      (product, index, products) =>
+        products.findIndex((candidate) => String(candidate.id) === String(product.id)) === index
+    );
+
+  const recommendedProducts = latestAssistantMessage
+    ? fitProductsToBudget(recommendedCandidates, latestUserMessage?.content)
+    : [];
+
   const fallbackProducts = recommendedProducts.length === 0 && latestAssistantMessage
-    ? rankProductsBySearch(
-        catalogue,
+    ? selectProductsForBudget(
+        catalogue.filter((product) => product.stock > 0),
         latestUserMessage?.content
       )
-        .filter((product) => product.stock > 0)
-        .slice(0, 4)
+    : [];
+  const intentFallbackProducts = fallbackProducts.length === 0 && latestUserMessage
+    ? getIntentFallbackProducts(catalogue, latestUserMessage.content)
     : [];
   const panelProducts = recommendedProducts.length > 0
     ? recommendedProducts
-    : fallbackProducts;
+    : fallbackProducts.length > 0
+      ? fallbackProducts
+      : intentFallbackProducts;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -388,6 +491,17 @@ function StyleMateChat() {
       price: product.price,
       stock: product.stock,
       colors: product.colors.slice(0, 12),
+      brand: product.brand,
+      subcategory: product.subcategory,
+      type: product.type,
+      gender: product.gender,
+      keywords: product.keywords.slice(0, 20),
+      tags: product.tags.slice(0, 20),
+      variants: product.variants.slice(0, 20),
+      availableVariants: product.availableVariants.slice(0, 20),
+      color: product.color,
+      colour: product.colour,
+      colorImages: product.colorImages,
       sizes: product.sizes.slice(0, 12),
     }));
 

@@ -25,6 +25,775 @@ service cloud.firestore {
         ).data.role == 'admin';
     }
 
+    function productExists(productId) {
+      return exists(
+        /databases/$(database)/documents/products/$(productId)
+      );
+    }
+
+    function currentActivityDate() {
+      let month = request.time.month();
+      let day = request.time.day();
+
+      return string(request.time.year())
+        + '-' + (month < 10 ? '0' : '') + string(month)
+        + '-' + (day < 10 ? '0' : '') + string(day);
+    }
+
+    function isCurrentActivityDate(activityDate) {
+      return activityDate is string
+        && activityDate == currentActivityDate();
+    }
+
+    function hasDailyStatsId(statId, productId, activityDate) {
+      return statId == productId + '_' + activityDate;
+    }
+
+    function validCancellationIndex(value) {
+      return value is int && value >= 0;
+    }
+
+    function cancellationIndexesAreUnique(cancelledItemIndexes) {
+      return cancelledItemIndexes.size() == 0
+        || cancelledItemIndexes.size() == 1
+        || (
+          cancelledItemIndexes.size() == 2
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+        )
+        || (
+          cancelledItemIndexes.size() == 3
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+        )
+        || (
+          cancelledItemIndexes.size() == 4
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+        )
+        || (
+          cancelledItemIndexes.size() == 5
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+        )
+        || (
+          cancelledItemIndexes.size() == 6
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[5]
+        )
+        || (
+          cancelledItemIndexes.size() == 7
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[6]
+        )
+        || (
+          cancelledItemIndexes.size() == 8
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[7]
+        )
+        || (
+          cancelledItemIndexes.size() == 9
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[7] != cancelledItemIndexes[8]
+        )
+        || (
+          cancelledItemIndexes.size() == 10
+          && cancelledItemIndexes[0] != cancelledItemIndexes[1]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[0] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[2]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[1] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[3]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[2] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[4]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[3] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[5]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[4] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[6]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[5] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[7]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[6] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[7] != cancelledItemIndexes[8]
+          && cancelledItemIndexes[7] != cancelledItemIndexes[9]
+          && cancelledItemIndexes[8] != cancelledItemIndexes[9]
+        );
+    }
+
+    function cancellationIndexesAreInRange(
+      cancelledItemIndexes,
+      productCount
+    ) {
+      return cancelledItemIndexes.size() == 0
+        || (
+          cancelledItemIndexes.size() == 1
+          && cancelledItemIndexes[0] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 2
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 3
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 4
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 5
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 6
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+          && cancelledItemIndexes[5] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 7
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+          && cancelledItemIndexes[5] < productCount
+          && cancelledItemIndexes[6] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 8
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+          && cancelledItemIndexes[5] < productCount
+          && cancelledItemIndexes[6] < productCount
+          && cancelledItemIndexes[7] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 9
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+          && cancelledItemIndexes[5] < productCount
+          && cancelledItemIndexes[6] < productCount
+          && cancelledItemIndexes[7] < productCount
+          && cancelledItemIndexes[8] < productCount
+        )
+        || (
+          cancelledItemIndexes.size() == 10
+          && cancelledItemIndexes[0] < productCount
+          && cancelledItemIndexes[1] < productCount
+          && cancelledItemIndexes[2] < productCount
+          && cancelledItemIndexes[3] < productCount
+          && cancelledItemIndexes[4] < productCount
+          && cancelledItemIndexes[5] < productCount
+          && cancelledItemIndexes[6] < productCount
+          && cancelledItemIndexes[7] < productCount
+          && cancelledItemIndexes[8] < productCount
+          && cancelledItemIndexes[9] < productCount
+        );
+    }
+
+    function cancellationIndexesMatch(
+      itemCancellations,
+      cancelledItemIndexes,
+      productCount
+    ) {
+      return itemCancellations is list
+        && cancelledItemIndexes is list
+        && itemCancellations.size() == cancelledItemIndexes.size()
+        // Firestore Rules has no list iteration or map operation. Reject
+        // larger lists rather than accepting unverified cancellation data.
+        && itemCancellations.size() <= 10
+        && cancellationIndexesAreUnique(cancelledItemIndexes)
+        && cancellationIndexesAreInRange(
+          cancelledItemIndexes,
+          productCount
+        )
+        && (
+          itemCancellations.size() == 0
+          || (
+            itemCancellations.size() == 1
+            && itemCancellations[0] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+          )
+          || (
+            itemCancellations.size() == 2
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+          )
+          || (
+            itemCancellations.size() == 3
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+          )
+          || (
+            itemCancellations.size() == 4
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+          )
+          || (
+            itemCancellations.size() == 5
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+          )
+          || (
+            itemCancellations.size() == 6
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && itemCancellations[5] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && validCancellationIndex(cancelledItemIndexes[5])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+            && itemCancellations[5].get('itemIndex', -1)
+              == cancelledItemIndexes[5]
+          )
+          || (
+            itemCancellations.size() == 7
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && itemCancellations[5] is map
+            && itemCancellations[6] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && validCancellationIndex(cancelledItemIndexes[5])
+            && validCancellationIndex(cancelledItemIndexes[6])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+            && itemCancellations[5].get('itemIndex', -1)
+              == cancelledItemIndexes[5]
+            && itemCancellations[6].get('itemIndex', -1)
+              == cancelledItemIndexes[6]
+          )
+          || (
+            itemCancellations.size() == 8
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && itemCancellations[5] is map
+            && itemCancellations[6] is map
+            && itemCancellations[7] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && validCancellationIndex(cancelledItemIndexes[5])
+            && validCancellationIndex(cancelledItemIndexes[6])
+            && validCancellationIndex(cancelledItemIndexes[7])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+            && itemCancellations[5].get('itemIndex', -1)
+              == cancelledItemIndexes[5]
+            && itemCancellations[6].get('itemIndex', -1)
+              == cancelledItemIndexes[6]
+            && itemCancellations[7].get('itemIndex', -1)
+              == cancelledItemIndexes[7]
+          )
+          || (
+            itemCancellations.size() == 9
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && itemCancellations[5] is map
+            && itemCancellations[6] is map
+            && itemCancellations[7] is map
+            && itemCancellations[8] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && validCancellationIndex(cancelledItemIndexes[5])
+            && validCancellationIndex(cancelledItemIndexes[6])
+            && validCancellationIndex(cancelledItemIndexes[7])
+            && validCancellationIndex(cancelledItemIndexes[8])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+            && itemCancellations[5].get('itemIndex', -1)
+              == cancelledItemIndexes[5]
+            && itemCancellations[6].get('itemIndex', -1)
+              == cancelledItemIndexes[6]
+            && itemCancellations[7].get('itemIndex', -1)
+              == cancelledItemIndexes[7]
+            && itemCancellations[8].get('itemIndex', -1)
+              == cancelledItemIndexes[8]
+          )
+          || (
+            itemCancellations.size() == 10
+            && itemCancellations[0] is map
+            && itemCancellations[1] is map
+            && itemCancellations[2] is map
+            && itemCancellations[3] is map
+            && itemCancellations[4] is map
+            && itemCancellations[5] is map
+            && itemCancellations[6] is map
+            && itemCancellations[7] is map
+            && itemCancellations[8] is map
+            && itemCancellations[9] is map
+            && validCancellationIndex(cancelledItemIndexes[0])
+            && validCancellationIndex(cancelledItemIndexes[1])
+            && validCancellationIndex(cancelledItemIndexes[2])
+            && validCancellationIndex(cancelledItemIndexes[3])
+            && validCancellationIndex(cancelledItemIndexes[4])
+            && validCancellationIndex(cancelledItemIndexes[5])
+            && validCancellationIndex(cancelledItemIndexes[6])
+            && validCancellationIndex(cancelledItemIndexes[7])
+            && validCancellationIndex(cancelledItemIndexes[8])
+            && validCancellationIndex(cancelledItemIndexes[9])
+            && itemCancellations[0].get('itemIndex', -1)
+              == cancelledItemIndexes[0]
+            && itemCancellations[1].get('itemIndex', -1)
+              == cancelledItemIndexes[1]
+            && itemCancellations[2].get('itemIndex', -1)
+              == cancelledItemIndexes[2]
+            && itemCancellations[3].get('itemIndex', -1)
+              == cancelledItemIndexes[3]
+            && itemCancellations[4].get('itemIndex', -1)
+              == cancelledItemIndexes[4]
+            && itemCancellations[5].get('itemIndex', -1)
+              == cancelledItemIndexes[5]
+            && itemCancellations[6].get('itemIndex', -1)
+              == cancelledItemIndexes[6]
+            && itemCancellations[7].get('itemIndex', -1)
+              == cancelledItemIndexes[7]
+            && itemCancellations[8].get('itemIndex', -1)
+              == cancelledItemIndexes[8]
+            && itemCancellations[9].get('itemIndex', -1)
+              == cancelledItemIndexes[9]
+          )
+        );
+    }
+
+    function hasUncancelledOrderItem(orderPath, itemIndex) {
+      let itemCancellations =
+        get(orderPath).data.get('itemCancellations', []);
+      let cancelledItemIndexes =
+        get(orderPath).data.get('cancelledItemIndexes', []);
+      let productCount = get(orderPath).data.products.size();
+
+      return cancellationIndexesMatch(
+          itemCancellations,
+          cancelledItemIndexes,
+          productCount
+        )
+        && cancelledItemIndexes.hasAny([itemIndex]) == false;
+    }
+
+    function matchesDeliveredPurchase(
+      orderId,
+      itemIndex,
+      productId,
+      quantity
+    ) {
+      let orderPath =
+        /databases/$(database)/documents/orders/$(orderId);
+
+      return exists(orderPath)
+        && get(orderPath).data.orderStatus == 'Delivered'
+        && get(orderPath).data.paymentStatus in [
+          'Paid',
+          'Due on delivery'
+        ]
+        && get(orderPath).data.get('cancelledAt', null) == null
+        && get(orderPath).data.products is list
+        && itemIndex >= 0
+        && itemIndex < get(orderPath).data.products.size()
+        && get(orderPath).data
+            .get('cancelledItemIndexes', [])
+            .hasAny([itemIndex]) == false
+        && hasUncancelledOrderItem(orderPath, itemIndex)
+        && get(orderPath).data.products[itemIndex].get(
+          'id',
+          get(orderPath).data.products[itemIndex].get('productId', '')
+        ) == productId
+        && get(orderPath).data.products[itemIndex].get(
+          'quantity',
+          1
+        ) == quantity;
+    }
+
+    function hasActivityEventAfter(eventId, productId, activityType) {
+      let eventPath =
+        /databases/$(database)/documents/activityEvents/$(eventId);
+
+      return existsAfter(eventPath)
+        && getAfter(eventPath).data.userId == request.auth.uid
+        && getAfter(eventPath).data.productId == productId
+        && getAfter(eventPath).data.type == activityType
+        && getAfter(eventPath).data.createdAt == request.time;
+    }
+
+    function hasDailyActivityEventAfter(
+      eventId,
+      productId,
+      activityType,
+      activityDate
+    ) {
+      let eventPath =
+        /databases/$(database)/documents/activityEvents/$(eventId);
+
+      return existsAfter(eventPath)
+        && getAfter(eventPath).data.userId == request.auth.uid
+        && getAfter(eventPath).data.productId == productId
+        && getAfter(eventPath).data.type == activityType
+        && getAfter(eventPath).data.period == activityDate
+        && getAfter(eventPath).data.createdAt == request.time;
+    }
+
+    function hasPurchaseEventAfter(eventId, productId) {
+      let eventPath =
+        /databases/$(database)/documents/productStatsPurchaseEvents/$(eventId);
+
+      return existsAfter(eventPath)
+        && getAfter(eventPath).data.orderId is string
+        && getAfter(eventPath).data.itemIndex is int
+        && getAfter(eventPath).data.productId == productId
+        && getAfter(eventPath).data.quantity is int
+        && getAfter(eventPath).data.quantity > 0
+        && matchesDeliveredPurchase(
+          getAfter(eventPath).data.orderId,
+          getAfter(eventPath).data.itemIndex,
+          productId,
+          getAfter(eventPath).data.quantity
+        )
+        && getAfter(eventPath).data.createdAt == request.time;
+    }
+
+    function activityStatsKeys(includeDate) {
+      return includeDate
+        ? [
+            'productId',
+            'activityDate',
+            'viewCount',
+            'cartAddCount',
+            'wishlistAddCount',
+            'purchasedQuantity',
+            'lastActivityType',
+            'lastEventId',
+            'lastActivityAt',
+            'updatedAt'
+          ]
+        : [
+            'productId',
+            'viewCount',
+            'cartAddCount',
+            'wishlistAddCount',
+            'purchasedQuantity',
+            'lastActivityType',
+            'lastEventId',
+            'lastActivityAt',
+            'updatedAt'
+          ];
+    }
+
+    function hasCustomerActivityIncrement(previous, next) {
+      return next.lastActivityType in ['view', 'cart_add', 'wishlist_add']
+        && next.purchasedQuantity == previous.get('purchasedQuantity', 0)
+        && (
+          (
+            next.lastActivityType == 'view'
+            && next.viewCount == previous.get('viewCount', 0) + 1
+            && next.cartAddCount == previous.get('cartAddCount', 0)
+            && next.wishlistAddCount == previous.get('wishlistAddCount', 0)
+          )
+          || (
+            next.lastActivityType == 'cart_add'
+            && next.viewCount == previous.get('viewCount', 0)
+            && next.cartAddCount == previous.get('cartAddCount', 0) + 1
+            && next.wishlistAddCount == previous.get('wishlistAddCount', 0)
+          )
+          || (
+            next.lastActivityType == 'wishlist_add'
+            && next.viewCount == previous.get('viewCount', 0)
+            && next.cartAddCount == previous.get('cartAddCount', 0)
+            && next.wishlistAddCount == previous.get('wishlistAddCount', 0) + 1
+          )
+        );
+    }
+
+    function hasCustomerActivityCreate(next) {
+      return next.lastActivityType in ['view', 'cart_add', 'wishlist_add']
+        && next.viewCount == (next.lastActivityType == 'view' ? 1 : 0)
+        && next.cartAddCount == (next.lastActivityType == 'cart_add' ? 1 : 0)
+        && next.wishlistAddCount == (next.lastActivityType == 'wishlist_add' ? 1 : 0)
+        && next.purchasedQuantity == 0;
+    }
+
+    function hasPurchaseIncrement(previous, next) {
+      let eventPath =
+        /databases/$(database)/documents/productStatsPurchaseEvents/$(next.lastEventId);
+
+      return next.lastActivityType == 'purchase'
+        && existsAfter(eventPath)
+        && next.viewCount == previous.get('viewCount', 0)
+        && next.cartAddCount == previous.get('cartAddCount', 0)
+        && next.wishlistAddCount == previous.get('wishlistAddCount', 0)
+        && next.purchasedQuantity == previous.get('purchasedQuantity', 0)
+          + getAfter(eventPath).data.quantity
+        && getAfter(eventPath).data.createdAt == request.time;
+    }
+
+    function hasPurchaseCreate(next) {
+      let eventPath =
+        /databases/$(database)/documents/productStatsPurchaseEvents/$(next.lastEventId);
+
+      return next.lastActivityType == 'purchase'
+        && next.viewCount == 0
+        && next.cartAddCount == 0
+        && next.wishlistAddCount == 0
+        && next.purchasedQuantity == getAfter(eventPath).data.quantity
+        && getAfter(eventPath).data.createdAt == request.time;
+    }
+
     // CUSTOMER ORDER CANCELLATION
     function hasUnchangedServerManagedItemCancellationData() {
       return request.resource.data.get('products', [])
@@ -665,8 +1434,8 @@ service cloud.firestore {
         ]
 
         && request.resource.data.paymentStatus in [
-          'Paid',
-          'Due on delivery'
+          'Due on delivery',
+          'Payment pending'
         ]
 
         && request.resource.data.invoice is map
@@ -713,6 +1482,224 @@ service cloud.firestore {
       match /recentlyViewed/{productId} {
         allow read, write: if isOwner(userId) || isAdmin();
       }
+    }
+
+    // GLOBAL PRODUCT ACTIVITY
+    // Activity markers contain only an anonymous Firebase UID and product
+    // metadata. They are private to the actor; aggregate counters are public.
+    match /activityEvents/{eventId} {
+      allow get: if isAdmin()
+        || (
+          isSignedIn()
+          && (
+            resource == null
+            || resource.data.userId == request.auth.uid
+          )
+        );
+
+      allow list: if isAdmin()
+        || (
+          isSignedIn()
+          && resource != null
+          && resource.data.userId == request.auth.uid
+        );
+
+      allow create: if isSignedIn()
+        && productExists(request.resource.data.productId)
+        && request.resource.data.keys().hasOnly([
+          'userId',
+          'productId',
+          'type',
+          'period',
+          'createdAt'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.productId is string
+        && request.resource.data.type in [
+          'view',
+          'cart_add',
+          'wishlist_add'
+        ]
+        && request.resource.data.period is string
+        && isCurrentActivityDate(request.resource.data.period)
+        && eventId == request.auth.uid
+          + '_' + request.resource.data.type
+          + '_' + request.resource.data.productId
+          + '_' + request.resource.data.period
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /productStats/{productId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && productExists(productId)
+        && request.resource.data.keys().hasOnly(activityStatsKeys(false))
+        && request.resource.data.productId == productId
+        && request.resource.data.lastEventId is string
+        && hasCustomerActivityCreate(request.resource.data)
+        && hasActivityEventAfter(
+          request.resource.data.lastEventId,
+          productId,
+          request.resource.data.lastActivityType
+        )
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && productExists(productId)
+        && request.resource.data.keys().hasOnly(activityStatsKeys(false))
+        && request.resource.data.productId == resource.data.productId
+        && request.resource.data.lastEventId is string
+        && request.resource.data.lastEventId != resource.data.get('lastEventId', '')
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            hasCustomerActivityIncrement(resource.data, request.resource.data)
+            && hasActivityEventAfter(
+              request.resource.data.lastEventId,
+              productId,
+              request.resource.data.lastActivityType
+            )
+          )
+          || (
+            isAdmin()
+            && hasPurchaseIncrement(resource.data, request.resource.data)
+            && hasPurchaseEventAfter(
+              request.resource.data.lastEventId,
+              productId
+            )
+          )
+        );
+
+      allow create: if isAdmin()
+        && productExists(productId)
+        && request.resource.data.keys().hasOnly(activityStatsKeys(false))
+        && request.resource.data.productId == productId
+        && request.resource.data.lastEventId is string
+        && hasPurchaseCreate(request.resource.data)
+        && hasPurchaseEventAfter(
+          request.resource.data.lastEventId,
+          productId
+        )
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /productStatsDaily/{statId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && productExists(request.resource.data.productId)
+        && hasDailyStatsId(
+          statId,
+          request.resource.data.productId,
+          request.resource.data.activityDate
+        )
+        && request.resource.data.keys().hasOnly(activityStatsKeys(true))
+        && request.resource.data.productId is string
+        && request.resource.data.activityDate is string
+        && isCurrentActivityDate(request.resource.data.activityDate)
+        && request.resource.data.lastEventId is string
+        && hasCustomerActivityCreate(request.resource.data)
+        && hasDailyActivityEventAfter(
+          request.resource.data.lastEventId,
+          request.resource.data.productId,
+          request.resource.data.lastActivityType,
+          request.resource.data.activityDate
+        )
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && productExists(request.resource.data.productId)
+        && hasDailyStatsId(
+          statId,
+          request.resource.data.productId,
+          request.resource.data.activityDate
+        )
+        && request.resource.data.keys().hasOnly(activityStatsKeys(true))
+        && request.resource.data.productId == resource.data.productId
+        && request.resource.data.activityDate == resource.data.activityDate
+        && isCurrentActivityDate(request.resource.data.activityDate)
+        && request.resource.data.lastEventId is string
+        && request.resource.data.lastEventId != resource.data.get('lastEventId', '')
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            hasCustomerActivityIncrement(resource.data, request.resource.data)
+            && hasDailyActivityEventAfter(
+              request.resource.data.lastEventId,
+              request.resource.data.productId,
+              request.resource.data.lastActivityType,
+              request.resource.data.activityDate
+            )
+          )
+          || (
+            isAdmin()
+            && hasPurchaseIncrement(resource.data, request.resource.data)
+            && hasPurchaseEventAfter(
+              request.resource.data.lastEventId,
+              request.resource.data.productId
+            )
+          )
+        );
+
+      allow create: if isAdmin()
+        && productExists(request.resource.data.productId)
+        && hasDailyStatsId(
+          statId,
+          request.resource.data.productId,
+          request.resource.data.activityDate
+        )
+        && request.resource.data.keys().hasOnly(activityStatsKeys(true))
+        && request.resource.data.productId is string
+        && request.resource.data.activityDate is string
+        && isCurrentActivityDate(request.resource.data.activityDate)
+        && request.resource.data.lastEventId is string
+        && hasPurchaseCreate(request.resource.data)
+        && hasPurchaseEventAfter(
+          request.resource.data.lastEventId,
+          request.resource.data.productId
+        )
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /productStatsPurchaseEvents/{eventId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'orderId',
+          'itemIndex',
+          'productId',
+          'quantity',
+          'createdAt'
+        ])
+        && request.resource.data.orderId is string
+        && request.resource.data.itemIndex is int
+        && request.resource.data.itemIndex >= 0
+        && productExists(request.resource.data.productId)
+        && request.resource.data.productId is string
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity > 0
+        && eventId == 'purchase_'
+          + request.resource.data.orderId
+          + '_' + string(request.resource.data.itemIndex)
+        && matchesDeliveredPurchase(
+          request.resource.data.orderId,
+          request.resource.data.itemIndex,
+          request.resource.data.productId,
+          request.resource.data.quantity
+        )
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
     }
 
     // PRODUCTS
@@ -812,6 +1799,7 @@ service cloud.firestore {
           'products',
           'orderTotal',
           'rating',
+          'reviewTitle',
           'review',
           'status',
           'createdAt',
@@ -866,6 +1854,8 @@ service cloud.firestore {
         && request.resource.data.rating is int
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
+        && request.resource.data.get('reviewTitle', '') is string
+        && request.resource.data.get('reviewTitle', '').size() <= 120
         && request.resource.data.review is string
         && request.resource.data.review.size() <= 2000
         && request.resource.data.status == 'pending'

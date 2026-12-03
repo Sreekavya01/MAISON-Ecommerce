@@ -4,6 +4,8 @@ import { useLocation, useNavigate, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import {
+  EmailAuthProvider,
+  linkWithCredential,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -21,7 +23,6 @@ import {
   Timestamp,
   writeBatch,
 } from 'firebase/firestore';
-
 import { auth, db } from '../firebase';
 
 import {
@@ -48,6 +49,7 @@ import {
   Ban,
   ChevronDown,
   Star,
+  LockKeyhole,
 } from 'lucide-react';
 
 import SEO from '../components/SEO';
@@ -206,10 +208,6 @@ function getProductId(product) {
     : String(productId).trim();
 }
 
-function getReviewDocumentId(orderId, productId) {
-  return `${String(orderId).trim()}_${String(productId).trim()}`;
-}
-
 function getReviewableProducts(order) {
   const productsById = new Map();
 
@@ -268,6 +266,10 @@ function Account({ wishlist = [], onAddToCart }) {
 
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [authUser, setAuthUser] = useState(null);
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkPasswordConfirmation, setLinkPasswordConfirmation] = useState('');
+  const [linkingEmailPassword, setLinkingEmailPassword] = useState(false);
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [submittingReturn, setSubmittingReturn] = useState(false);
@@ -296,6 +298,7 @@ function Account({ wishlist = [], onAddToCart }) {
 
   const [reviewForm, setReviewForm] = useState({
     rating: 0,
+    reviewTitle: '',
     review: '',
   });
 
@@ -335,6 +338,7 @@ function Account({ wishlist = [], onAddToCart }) {
       unsubscribeReviews = () => {};
 
       if (!currentUser) {
+        setAuthUser(null);
         if (active) {
           setOrders([]);
           setReturnRequests([]);
@@ -351,6 +355,8 @@ function Account({ wishlist = [], onAddToCart }) {
 
         return;
       }
+
+      setAuthUser(currentUser);
 
       // LOAD CUSTOMER PROFILE
 
@@ -604,6 +610,65 @@ function Account({ wishlist = [], onAddToCart }) {
     }
   };
 
+  // LINK EMAIL/PASSWORD LOGIN TO THE CURRENT FIREBASE USER
+
+  const linkEmailPasswordLogin = async (event) => {
+    event.preventDefault();
+
+    const currentUser = auth.currentUser;
+    const email = currentUser?.email?.trim().toLowerCase();
+
+    if (!currentUser || !email) {
+      toast.error('Your account does not have an email address to link.');
+      return;
+    }
+
+    if (linkPassword.length < 6) {
+      toast.error('Password must contain at least 6 characters.');
+      return;
+    }
+
+    if (linkPassword !== linkPasswordConfirmation) {
+      toast.error('Passwords do not match.');
+      return;
+    }
+
+    try {
+      setLinkingEmailPassword(true);
+
+      const credential = EmailAuthProvider.credential(email, linkPassword);
+      await linkWithCredential(currentUser, credential);
+
+      setAuthUser({ ...currentUser });
+      setLinkPassword('');
+      setLinkPasswordConfirmation('');
+      toast.success('Email/password sign-in has been added to your account.');
+    } catch (error) {
+      console.error('Error linking email/password sign-in:', error);
+
+      const errorMessages = {
+        'auth/email-already-in-use':
+          'This email already belongs to another Firebase account. Sign in to that account instead; no duplicate account was created.',
+        'auth/credential-already-in-use':
+          'This email/password credential is already linked to another Firebase account. No duplicate account was created.',
+        'auth/provider-already-linked':
+          'Email/password sign-in is already linked to this account.',
+        'auth/requires-recent-login':
+          'For security, sign in with Google again and then retry linking your password.',
+        'auth/weak-password':
+          'Choose a stronger password with at least 6 characters.',
+        'auth/invalid-email': 'Your account email address is invalid.',
+      };
+
+      toast.error(
+        errorMessages[error.code] ||
+          'Unable to add email/password sign-in. Please try again.'
+      );
+    } finally {
+      setLinkingEmailPassword(false);
+    }
+  };
+
   // BUY AGAIN
 
   const handleBuyAgain = (product) => {
@@ -677,6 +742,7 @@ function Account({ wishlist = [], onAddToCart }) {
 
   const getProductReview = (orderId, productId) => {
     return reviews.find((review) =>
+      String(review.productId || '').trim() === productId ||
       reviewCoversProduct(review, orderId, productId)
     );
   };
@@ -704,7 +770,7 @@ function Account({ wishlist = [], onAddToCart }) {
     setActiveReturnOrder(null);
     setActiveFeedbackOrderId(order.id);
     setActiveFeedbackProductId(productId);
-    setReviewForm({ rating: 0, review: '' });
+    setReviewForm({ rating: 0, reviewTitle: '', review: '' });
   };
 
   const closeFeedbackForm = () => {
@@ -712,7 +778,7 @@ function Account({ wishlist = [], onAddToCart }) {
 
     setActiveFeedbackOrderId(null);
     setActiveFeedbackProductId(null);
-    setReviewForm({ rating: 0, review: '' });
+    setReviewForm({ rating: 0, reviewTitle: '', review: '' });
   };
 
   const submitReview = async (event, order, product) => {
@@ -754,94 +820,48 @@ function Account({ wishlist = [], onAddToCart }) {
 
     try {
       setSubmittingReview(true);
-
-      const orderSnapshot = await getDoc(doc(db, 'orders', order.id));
-
-      if (!orderSnapshot.exists()) {
-        toast.error('This order could not be found.');
-        return;
-      }
-
-      const latestOrder = orderSnapshot.data();
+      const reviewTitle = reviewForm.reviewTitle.trim();
+      const customerName = String(
+        profile.name || authUser?.displayName || ''
+      ).trim();
 
       if (
-        latestOrder.userId !== currentUser.uid ||
-        String(latestOrder.orderStatus || '').trim() !== 'Delivered'
+        !customerName ||
+        ['customer', 'maison customer'].includes(customerName.toLowerCase())
       ) {
-        toast.error('Only your own delivered orders can be reviewed.');
+        toast.error('Add your name to your account before submitting a review.');
         return;
       }
 
-      const reviewedProduct = (latestOrder.products || []).find(
-        (orderProduct) => getProductId(orderProduct) === productId
-      );
+      const productName = String(product.name || 'MAISON Product').trim();
+      const reviewId = `${order.id}_${productId}`;
+      const reviewReference = doc(db, 'customerReviews', reviewId);
+      const reviewBatch = writeBatch(db);
 
-      if (!reviewedProduct) {
-        toast.error('This product is no longer linked to the delivered order.');
-        return;
-      }
-
-      const verifiedCustomerName = [
-        latestOrder.customer?.fullName,
-        latestOrder.customer?.name,
-        profile.name,
-        currentUser.displayName,
-      ]
-        .map((name) => String(name || '').trim())
-        .find(
-          (name) =>
-            name &&
-            !['customer', 'maison customer'].includes(name.toLowerCase())
-        );
-
-      if (!verifiedCustomerName) {
-        toast.error('Please add your name to your account before submitting a review.');
-        return;
-      }
-
-      const reviewId = getReviewDocumentId(order.id, productId);
-      const productName = String(reviewedProduct.name || '').trim();
-
-      if (!productName || productName.length > 500) {
-        toast.error('This product is missing a valid name for the review.');
-        return;
-      }
-
-      const customerName = verifiedCustomerName.slice(0, 150);
-      const reviewData = {
+      reviewBatch.set(reviewReference, {
         userId: currentUser.uid,
         orderId: order.id,
-        orderReference: latestOrder.orderId || order.id,
-
+        orderReference: String(order.orderId || order.id),
         customerName,
         customerEmail: currentUser.email || '',
-
         productId,
         productName,
         productSummary: productName,
-
-        // Keep the reviewed product tied to the delivered order. Firestore
-        // Rules verify both fields against that order before allowing create.
-        product: reviewedProduct,
-        products: [reviewedProduct],
-
-        orderTotal: Number(latestOrder.total || 0),
-
+        product,
+        products: [product],
+        orderTotal: Number(order.total) || 0,
         rating: reviewForm.rating,
+        reviewTitle,
         review: reviewText,
-
         status: 'pending',
-
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      };
-      const reviewBatch = writeBatch(db);
+      });
 
-      reviewBatch.set(doc(db, 'customerReviews', reviewId), reviewData);
       addAdminNotificationWrite(reviewBatch, {
         id: adminNotificationIds.customerReview(reviewId),
         type: ADMIN_NOTIFICATION_TYPES.CUSTOMER_REVIEW,
-        message: `${customerName} submitted a ${reviewForm.rating}-star review for ${productName} in order ${reviewData.orderReference}.`.slice(0, 500),
+        message: `${customerName} submitted a ${reviewForm.rating}-star review for ${productName}.`.slice(0, 500),
         relatedDocumentId: reviewId,
         sourceCollection: 'customerReviews',
         targetPage: '/admin-customer-reviews',
@@ -849,24 +869,14 @@ function Account({ wishlist = [], onAddToCart }) {
 
       await reviewBatch.commit();
 
-      setReviews((previous) => [
-        ...previous.filter((review) => review.id !== reviewId),
-        {
-          id: reviewId,
-          ...reviewData,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
-      ]);
-
       setActiveFeedbackOrderId(null);
       setActiveFeedbackProductId(null);
-      setReviewForm({ rating: 0, review: '' });
-      toast.success(`Thank you. Your review for ${productName} is pending approval.`);
+      setReviewForm({ rating: 0, reviewTitle: '', review: '' });
+      toast.success('Thank you. Your review is pending admin approval.');
     } catch (error) {
       console.error('Error submitting customer review:', error);
 
-      if (error.code === 'permission-denied') {
+      if (['permission-denied', 'failed-precondition', 'already-exists'].includes(error.code)) {
         toast.error(
           'This review was not accepted. It may already exist or the order is not eligible.'
         );
@@ -2085,9 +2095,9 @@ function Account({ wishlist = [], onAddToCart }) {
                                       <strong>Review Submitted</strong>
                                       <span>
                                         {existingReview.rating}/5 stars ·{' '}
-                                        {existingReview.status === 'published'
-                                          ? 'Published'
-                                          : 'Pending approval'}
+                                        {String(existingReview.status || 'pending')
+                                          .charAt(0).toUpperCase() +
+                                          String(existingReview.status || 'pending').slice(1)}
                                       </span>
                                     </div>
                                   </div>
@@ -2180,6 +2190,22 @@ function Account({ wishlist = [], onAddToCart }) {
                                   : 'Select your rating'}
                               </span>
                             </fieldset>
+
+                            <label
+                              htmlFor={`review-title-${order.id}-${activeFeedbackProductId}`}
+                            >
+                              Review title (optional)
+                              <input
+                                id={`review-title-${order.id}-${activeFeedbackProductId}`}
+                                value={reviewForm.reviewTitle}
+                                onChange={(event) => setReviewForm((previous) => ({
+                                  ...previous,
+                                  reviewTitle: event.target.value,
+                                }))}
+                                maxLength={120}
+                                placeholder="Summarise your experience"
+                              />
+                            </label>
 
                             <label
                               htmlFor={`review-${order.id}-${activeFeedbackProductId}`}
@@ -2956,6 +2982,87 @@ function Account({ wishlist = [], onAddToCart }) {
 
               </div>
 
+            </div>
+
+            <div className="account-auth-methods">
+              <div className="account-auth-methods-heading">
+                <div className="account-settings-icon">
+                  <LockKeyhole size={20} />
+                </div>
+
+                <div>
+                  <h3>Sign-in Methods</h3>
+                  <p>
+                    Add email/password sign-in to this same Firebase account.
+                    Your Google login, Firebase UID and account role stay unchanged.
+                  </p>
+                </div>
+              </div>
+
+              {authUser?.providerData?.some(
+                (provider) => provider.providerId === 'password'
+              ) ? (
+                <p className="account-auth-status">
+                  Email/password sign-in is already linked. You can use either
+                  Google or your account email and password to sign in.
+                </p>
+              ) : (
+                <form
+                  className="account-auth-form"
+                  onSubmit={linkEmailPasswordLogin}
+                >
+                  <label>
+                    Email
+                    <input
+                      type="email"
+                      value={authUser?.email || ''}
+                      readOnly
+                      aria-describedby="account-auth-email-note"
+                    />
+                  </label>
+
+                  <label>
+                    New password
+                    <input
+                      type="password"
+                      value={linkPassword}
+                      onChange={(event) => setLinkPassword(event.target.value)}
+                      autoComplete="new-password"
+                      minLength={6}
+                      required
+                    />
+                  </label>
+
+                  <label>
+                    Confirm password
+                    <input
+                      type="password"
+                      value={linkPasswordConfirmation}
+                      onChange={(event) =>
+                        setLinkPasswordConfirmation(event.target.value)
+                      }
+                      autoComplete="new-password"
+                      minLength={6}
+                      required
+                    />
+                  </label>
+
+                  <p id="account-auth-email-note" className="account-auth-note">
+                    This uses your existing Firebase email. It links a login
+                    method to this account; it does not create a new account.
+                  </p>
+
+                  <button
+                    type="submit"
+                    className="account-auth-submit"
+                    disabled={linkingEmailPassword}
+                  >
+                    {linkingEmailPassword
+                      ? 'LINKING...'
+                      : 'ADD EMAIL/PASSWORD LOGIN'}
+                  </button>
+                </form>
+              )}
             </div>
 
           </section>

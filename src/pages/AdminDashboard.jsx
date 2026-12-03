@@ -36,6 +36,10 @@ import {
 } from 'firebase/firestore';
 
 import { db } from '../firebase';
+import {
+  getOrderAmount,
+  isConfirmedPaidOrder,
+} from '../utils/orderPayments';
 import './AdminDashboard.css';
 
 const MONTHS = [
@@ -154,17 +158,6 @@ const getOrderStatus = (order) =>
 
 const normaliseStatus = (status) =>
   String(status || '').trim().toLowerCase();
-
-const isExcludedSale = (order) => {
-  const orderStatus = normaliseStatus(order.orderStatus);
-  const paymentStatus = normaliseStatus(order.paymentStatus);
-
-  return [
-    'cancelled',
-    'canceled',
-    'refunded',
-  ].includes(orderStatus) || paymentStatus === 'refunded';
-};
 
 const formatPrice = (amount) =>
   currencyFormatter.format(toFiniteNumber(amount));
@@ -570,7 +563,7 @@ function AdminDashboard() {
   };
 
   const validSalesOrders = useMemo(
-    () => orders.filter((order) => !isExcludedSale(order)),
+    () => orders.filter(isConfirmedPaidOrder),
     [orders]
   );
 
@@ -615,7 +608,7 @@ function AdminDashboard() {
     const isInPeriod = (date, start, end) =>
       date && date >= start && date < end;
 
-    const orderTotal = (order) => toFiniteNumber(order.total);
+    const orderTotal = (order) => getOrderAmount(order);
 
     const countUnits = (order) =>
       (Array.isArray(order.products) ? order.products : [])
@@ -741,7 +734,7 @@ function AdminDashboard() {
 
       if (!date) return;
 
-      const total = toFiniteNumber(order.total);
+      const total = getOrderAmount(order);
 
       if (date.getFullYear() === dashboardYear) {
         salesData[date.getMonth()].sales += total;
@@ -1345,7 +1338,7 @@ function AdminDashboard() {
             <div className="admin-products-empty">
               <Package size={25} />
               <p>
-                No non-cancelled product sales found in Firestore.
+                No confirmed product sales found in Firestore.
               </p>
             </div>
           )}

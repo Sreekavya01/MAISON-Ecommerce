@@ -820,7 +820,6 @@ function Home({
       .slice(0, 10);
 
     return {
-      bestSellers: byRating.slice(0, 10),
       featured: productList.filter((product) => product.isFeatured === true),
       trending: byPopularity.slice(0, 10),
       recommended: personalizedRecommendations,
@@ -988,17 +987,6 @@ function Home({
         description="Explore exceptional products and limited-time opportunities."
         icon={BadgePercent}
         products={shelves.offers}
-        wishlist={wishlist}
-        onAddToCart={onAddToCart}
-        onToggleWishlist={onToggleWishlist}
-      />
-
-      <ProductShelf
-        eyebrow="CUSTOMER FAVOURITES"
-        title="Best Sellers"
-        description="The products MAISON shoppers return to again and again."
-        icon={Star}
-        products={shelves.bestSellers}
         wishlist={wishlist}
         onAddToCart={onAddToCart}
         onToggleWishlist={onToggleWishlist}

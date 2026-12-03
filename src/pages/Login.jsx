@@ -27,7 +27,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
-import { auth, db } from '../firebase';
+import { auth, db, setAuthPersistence } from '../firebase';
 
 import {
   ADMIN_NOTIFICATION_TYPES,
@@ -55,6 +55,7 @@ function Login() {
   const [mode, setMode] = useState('login');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -98,24 +99,22 @@ function Login() {
       user.email?.split('@')[0] ||
       'MAISON Customer';
 
-    const profileNeedsRepair =
-      !userSnapshot.exists() ||
-      !existingData.name ||
-      !existingData.email ||
-      !existingData.role ||
-      !existingData.createdAt;
-
-    if (!profileNeedsRepair) {
+    // A customer can only update the fields granted by firestore.rules.
+    // In particular, email, role and createdAt are not customer-writable.
+    // Existing local/legacy profiles therefore must not be "repaired" by
+    // attempting to write those protected fields during login.
+    if (userSnapshot.exists() && existingData.name) {
       return existingData;
     }
 
-    const userData = {
-      name: customerName,
-      email: user.email || existingData.email || '',
-      role: 'customer',
-      createdAt:
-        existingData.createdAt || serverTimestamp(),
-    };
+    const userData = userSnapshot.exists()
+      ? { name: customerName }
+      : {
+          name: customerName,
+          email: user.email || '',
+          role: 'customer',
+          createdAt: serverTimestamp(),
+        };
 
     // STEP 1: SAVE CUSTOMER PROFILE FIRST
     await setDoc(userRef, userData, { merge: true });
@@ -181,6 +180,8 @@ function Login() {
     setLoading(true);
 
     try {
+      await setAuthPersistence(rememberMe);
+
       const provider = new GoogleAuthProvider();
 
       provider.setCustomParameters({
@@ -205,6 +206,8 @@ function Login() {
           'An account already exists with this email. Please use your original login method.',
         'auth/network-request-failed':
           'Network error. Please check your internet connection.',
+        'auth/persistence-unavailable':
+          'Unable to save your sign-in session in this browser.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };
@@ -242,6 +245,8 @@ function Login() {
 
       // CUSTOMER REGISTRATION
       if (mode === 'register') {
+        await setAuthPersistence(rememberMe);
+
         const userCredential =
           await createUserWithEmailAndPassword(
             auth,
@@ -260,6 +265,8 @@ function Login() {
       }
 
       // COMMON LOGIN
+      await setAuthPersistence(rememberMe);
+
       const userCredential =
         await signInWithEmailAndPassword(
           auth,
@@ -287,6 +294,8 @@ function Login() {
           'Please enter a valid email address.',
         'auth/too-many-requests':
           'Too many attempts. Please try again later.',
+        'auth/persistence-unavailable':
+          'Unable to save your sign-in session in this browser.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };
@@ -427,7 +436,11 @@ function Login() {
               <div className="login-options">
 
                 <label className="remember-option">
-                  <input type="checkbox" />
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(event) => setRememberMe(event.target.checked)}
+                  />
                   Remember me
                 </label>
 

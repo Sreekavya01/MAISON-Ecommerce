@@ -24,7 +24,7 @@ import { db } from '../firebase';
 import SEO from '../components/SEO';
 import './CustomerReviews.css';
 
-const REVIEW_STATUSES = ['pending', 'published', 'hidden'];
+const REVIEW_STATUSES = ['pending', 'published', 'rejected', 'hidden'];
 
 const formatReviewDate = (value) => {
   if (!value) return 'Just now';
@@ -156,15 +156,16 @@ function CustomerReviews() {
     });
   }, [reviews, searchTerm, statusFilter]);
 
-  const averageRating = reviews.length
-    ? reviews.reduce((total, review) => total + Number(review.rating || 0), 0) /
-      reviews.length
+  const publishedReviews = reviews.filter((review) => review.status === 'published');
+  const averageRating = publishedReviews.length
+    ? publishedReviews.reduce((total, review) => total + Number(review.rating || 0), 0) /
+      publishedReviews.length
     : 0;
   const pendingCount = reviews.filter((review) => review.status === 'pending').length;
   const publishedCount = reviews.filter(
     (review) => review.status === 'published'
   ).length;
-  const fiveStarCount = reviews.filter((review) => review.rating === 5).length;
+  const fiveStarCount = publishedReviews.filter((review) => review.rating === 5).length;
 
   const updateReviewStatus = async (review, status) => {
     if (!REVIEW_STATUSES.includes(status) || review.status === status) return;
@@ -307,6 +308,7 @@ function CustomerReviews() {
           <option value="all">All statuses</option>
           <option value="pending">Pending</option>
           <option value="published">Published</option>
+          <option value="rejected">Rejected</option>
           <option value="hidden">Hidden</option>
         </select>
       </section>
@@ -370,7 +372,8 @@ function CustomerReviews() {
                 <strong>{review.rating}/5</strong>
               </div>
 
-              <blockquote>{review.review}</blockquote>
+              {review.reviewTitle && <h3 className="review-admin-title">{review.reviewTitle}</h3>}
+              <blockquote>{review.review || 'No written review provided.'}</blockquote>
 
               <div className="review-admin-meta">
                 <div><span>CUSTOMER</span><strong>{review.customerName}</strong><small>{review.customerEmail}</small></div>

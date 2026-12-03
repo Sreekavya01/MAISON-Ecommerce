@@ -26,13 +26,19 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 
 import toast from 'react-hot-toast';
 import {
   getActiveOrderPricing,
   splitOrderItems,
 } from '../utils/orderItems';
+import {
+  getOrderAmount,
+  isCodOrder,
+  isConfirmedPaidOrder,
+  isPendingPaymentOrder,
+} from '../utils/orderPayments';
 
 import './OrderManagement.css';
 
@@ -415,11 +421,13 @@ function OrderManagement() {
   );
 
   const totalRevenue = activeOrders
-    .filter((order) => order.payment === 'Paid')
+    .filter(isConfirmedPaidOrder)
     .reduce(
-      (total, order) => total + order.amount,
+      (total, order) => total + getOrderAmount(order),
       0
     );
+
+  const pendingPaymentCount = orders.filter(isPendingPaymentOrder).length;
 
   const pendingCount = orders.filter(
     (order) =>
@@ -450,6 +458,42 @@ function OrderManagement() {
       (total, order) => total + order.amount,
       0
     );
+
+  const markCodPaymentCollected = async (order) => {
+    if (!order || !isCodOrder(order) || isConfirmedPaidOrder(order)) return;
+
+    if (order.status === 'Cancelled') {
+      toast.error('Cancelled orders cannot be marked as collected.');
+      return;
+    }
+
+    const adminUserId = auth.currentUser?.uid;
+
+    if (!adminUserId) {
+      toast.error('Your admin session has expired. Please sign in again.');
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'orders', order.firestoreId), {
+        paymentStatus: 'Paid',
+        paymentCollectedAt: serverTimestamp(),
+        paymentCollectedBy: adminUserId,
+        paymentConfirmationSource: 'admin_cod_collection',
+        paymentHistory: arrayUnion({
+          status: 'Payment Collected',
+          date: new Date().toISOString(),
+          description: 'Cash on delivery payment collected and recorded by an administrator.',
+        }),
+        updatedAt: serverTimestamp(),
+      });
+
+      toast.success('COD payment marked as collected.');
+    } catch (error) {
+      console.error('COD payment collection error:', error);
+      toast.error('Unable to record COD payment collection.');
+    }
+  };
 
   return (
     <div className="order-management-page">
@@ -510,7 +554,7 @@ function OrderManagement() {
 
           <h2>{formatPrice(totalRevenue)}</h2>
 
-          <p>Excluding cancelled orders</p>
+          <p>Confirmed payments only</p>
 
         </div>
 
@@ -525,6 +569,20 @@ function OrderManagement() {
           <h2>{pendingCount}</h2>
 
           <p>Awaiting processing</p>
+
+        </div>
+
+        <div className="order-stat-card">
+
+          <div className="order-stat-icon orange-order-icon">
+            <Clock size={21} />
+          </div>
+
+          <span>Pending Payments</span>
+
+          <h2>{pendingPaymentCount}</h2>
+
+          <p>Payment not confirmed</p>
 
         </div>
 
@@ -1091,6 +1149,19 @@ function OrderManagement() {
                 <strong>Payment Status:</strong>{' '}
                 {selectedOrder.payment}
               </p>
+
+              {isCodOrder(selectedOrder) &&
+                !isConfirmedPaidOrder(selectedOrder) &&
+                selectedOrder.status !== 'Cancelled' && (
+                  <button
+                    type="button"
+                    className="order-collect-payment-button"
+                    onClick={() => markCodPaymentCollected(selectedOrder)}
+                  >
+                    <IndianRupee size={15} />
+                    Mark COD payment collected
+                  </button>
+                )}
 
               {selectedOrder.status === 'Cancelled' &&
                 selectedOrder.payment === 'Paid' && (

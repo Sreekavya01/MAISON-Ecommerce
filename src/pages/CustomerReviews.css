@@ -208,6 +208,12 @@
   color: #357044;
 }
 
+.review-status-select.rejected {
+  border-color: #efcaca;
+  background: #fff3f3;
+  color: #a33f3f;
+}
+
 .review-status-select.hidden {
   border-color: #DADDE3;
   background: #F3F4F6;
@@ -236,6 +242,12 @@
   font-size: 16px;
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+
+.review-admin-title {
+  margin: 0 0 7px;
+  color: #172b4d;
+  font-size: 14px;
 }
 
 .review-admin-meta {

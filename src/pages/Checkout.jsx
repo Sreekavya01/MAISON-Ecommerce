@@ -438,7 +438,9 @@ function Checkout({ cart }) {
         netbanking: 'Net Banking',
         cod: 'Cash on Delivery',
       }[paymentMethod];
-      const paymentStatus = paymentMethod === 'cod' ? 'Due on delivery' : 'Paid';
+      const paymentStatus = paymentMethod === 'cod'
+        ? 'Due on delivery'
+        : 'Payment pending';
 
       if (isQuotationCheckout) {
         if (!quotationOrder?.orderId) {
@@ -547,7 +549,7 @@ function Checkout({ cart }) {
         toast.success(
           paymentMethod === 'cod'
             ? 'Cash on delivery confirmed.'
-            : 'Payment completed successfully!'
+            : 'Order confirmed. Payment is still pending confirmation.'
         );
         return;
       }

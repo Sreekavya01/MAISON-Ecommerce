@@ -23,9 +23,174 @@ const EMAIL_SERVICE_URL =
 const FEEDBACK_DELAY_MS = 2 * 24 * 60 * 60 * 1000;
 const FEEDBACK_LEASE_MS = 15 * 60 * 1000;
 const MAX_FEEDBACK_EMAIL_ATTEMPTS = 5;
+const BEST_SELLERS_LIMIT = 10;
 const triggerOptions = (document) => ({
   document,
   retry: true,
+});
+
+const normalizePublicValue = (value) => String(value || '').trim().toLowerCase();
+
+const normalizeReviewText = (value) => String(value || '')
+  .toLowerCase()
+  .replace(/https?:\/\/\S+/g, ' ')
+  .replace(/[^a-z0-9\s]/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const suspiciousReviewTerms = [
+  'buy followers',
+  'click here',
+  'free money',
+  'guaranteed profit',
+  'www.',
+  'http://',
+  'https://',
+];
+
+const inappropriateReviewTerms = [
+  'fuck',
+  'shit',
+  'bitch',
+  'asshole',
+];
+
+const isSuspiciousReview = (title, review) => {
+  const combined = `${title} ${review}`.trim();
+  const normalized = normalizeReviewText(combined);
+  const repeatedWord = /\b(\w+)(?:\s+\1){2,}\b/i.test(normalized);
+  const repeatedCharacter = /(.)\1{6,}/i.test(combined);
+  const hasSuspiciousTerm = suspiciousReviewTerms.some((term) =>
+    combined.toLowerCase().includes(term)
+  );
+  const hasInappropriateLanguage = inappropriateReviewTerms.some((term) =>
+    new RegExp(`\\b${term}\\b`, 'i').test(combined)
+  );
+
+  return repeatedWord || repeatedCharacter || hasSuspiciousTerm || hasInappropriateLanguage;
+};
+
+const isPublishedProduct = (product) => {
+  const status = normalizePublicValue(product.status);
+
+  return (
+    product.published !== false &&
+    product.isPublished !== false &&
+    !['draft', 'unpublished', 'archived', 'inactive'].includes(status)
+  );
+};
+
+const getOrderProductId = (item) =>
+  item?.productId ?? item?.id ?? item?.product?.productId ?? item?.product?.id;
+
+const getOrderItemQuantity = (item) => {
+  const quantity = Number(item?.quantity ?? item?.qty ?? 0);
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+};
+
+const isEligibleBestSellerOrder = (order) => {
+  const orderStatus = normalizePublicValue(order.orderStatus);
+  const paymentStatus = normalizePublicValue(order.paymentStatus);
+  const excludedStatuses = [
+    'cancelled',
+    'canceled',
+    'rejected',
+    'rejected by customer',
+    'failed',
+    'payment failed',
+    'refunded',
+  ];
+
+  return (
+    !excludedStatuses.includes(orderStatus) &&
+    !excludedStatuses.includes(paymentStatus) &&
+    !orderStatus.includes('cancel') &&
+    !orderStatus.includes('reject') &&
+    !orderStatus.includes('fail') &&
+    !paymentStatus.includes('cancel') &&
+    !paymentStatus.includes('reject') &&
+    !paymentStatus.includes('fail') &&
+    !paymentStatus.includes('refund')
+  );
+};
+
+exports.getBestSellingProducts = onCall(async () => {
+  try {
+    const [ordersSnapshot, productsSnapshot] = await Promise.all([
+      db.collection('orders').get(),
+      db.collection('products').get(),
+    ]);
+
+    const productsById = new Map();
+    productsSnapshot.docs.forEach((productDocument) => {
+      const product = productDocument.data();
+
+      if (!isPublishedProduct(product)) return;
+
+      const publicProduct = {
+        id: productDocument.id,
+        ...product,
+      };
+      const aliases = [
+        productDocument.id,
+        product.id,
+        product.productId,
+      ].filter((value) => value !== undefined && value !== null);
+
+      aliases.forEach((alias) => {
+        productsById.set(String(alias), publicProduct);
+      });
+    });
+
+    const soldQuantities = new Map();
+    const seenOrders = new Set();
+
+    ordersSnapshot.docs.forEach((orderDocument) => {
+      const order = orderDocument.data();
+      const orderKey = String(order.orderId || orderDocument.id);
+
+      if (seenOrders.has(orderKey) || !isEligibleBestSellerOrder(order)) {
+        return;
+      }
+
+      seenOrders.add(orderKey);
+      const items = Array.isArray(order.products) ? order.products : [];
+      const cancelledItemIndexes = new Set(
+        Array.isArray(order.cancelledItemIndexes)
+          ? order.cancelledItemIndexes.map((index) => Number(index))
+          : []
+      );
+
+      items.forEach((item, itemIndex) => {
+        if (cancelledItemIndexes.has(itemIndex)) return;
+
+        const productId = getOrderProductId(item);
+        const product = productsById.get(String(productId));
+        const quantity = getOrderItemQuantity(item);
+
+        if (!product || quantity <= 0) return;
+
+        const current = soldQuantities.get(product.id) || 0;
+        soldQuantities.set(product.id, current + quantity);
+      });
+    });
+
+    const bestSellers = [...soldQuantities.entries()]
+      .sort((first, second) => second[1] - first[1])
+      .slice(0, BEST_SELLERS_LIMIT)
+      .map(([productId, unitsSold]) => ({
+        ...productsById.get(productId),
+        unitsSold,
+      }));
+
+    return { products: bestSellers };
+  } catch (error) {
+    console.error('Best sellers loading error:', error);
+    throw new HttpsError(
+      'internal',
+      'Unable to load best-selling products.'
+    );
+  }
 });
 
 const shortReference = (prefix, documentId) =>
@@ -182,6 +347,7 @@ exports.submitProductReview = onCall(async (request) => {
   const orderId = String(request.data?.orderId || '').trim();
   const productId = String(request.data?.productId || '').trim();
   const rating = Number(request.data?.rating);
+  const reviewTitle = String(request.data?.reviewTitle || '').trim();
   const review = String(request.data?.review || '').trim();
 
   if (
@@ -192,13 +358,13 @@ exports.submitProductReview = onCall(async (request) => {
     !Number.isInteger(rating) ||
     rating < 1 ||
     rating > 5 ||
-    review.length < 10 ||
+    reviewTitle.length > 120 ||
     review.length > 2000
   ) {
     throw new HttpsError('invalid-argument', 'Invalid product review.');
   }
 
-  const reviewId = `${orderId}_${productId}`;
+  const reviewId = `${request.auth.uid}_${productId}`;
   const orderRef = db.collection('orders').doc(orderId);
   const reviewRef = db.collection('customerReviews').doc(reviewId);
   const legacyReviewRef = db.collection('customerReviews').doc(orderId);
@@ -213,11 +379,18 @@ exports.submitProductReview = onCall(async (request) => {
       orderSnapshot,
       reviewSnapshot,
       legacyReviewSnapshot,
+      customerProductReviewsSnapshot,
       userSnapshot,
     ] = await Promise.all([
       transaction.get(orderRef),
       transaction.get(reviewRef),
       transaction.get(legacyReviewRef),
+      transaction.get(
+        db.collection('customerReviews')
+          .where('userId', '==', request.auth.uid)
+          .where('productId', '==', productId)
+          .limit(1)
+      ),
       transaction.get(userRef),
     ]);
 
@@ -254,7 +427,10 @@ exports.submitProductReview = onCall(async (request) => {
 
     if (
       reviewSnapshot.exists ||
-      legacyReviewCoversProduct(legacyReview, productId)
+      legacyReviewCoversProduct(legacyReview, productId) ||
+      customerProductReviewsSnapshot.docs.some(
+        (reviewDocument) => reviewDocument.id !== reviewId
+      )
     ) {
       throw new HttpsError(
         'already-exists',
@@ -288,6 +464,12 @@ exports.submitProductReview = onCall(async (request) => {
     ).trim();
     const orderReference = String(order.orderId || orderId);
     const orderTotal = Number(order.total);
+    const status = isSuspiciousReview(reviewTitle, review)
+      ? 'pending'
+      : 'published';
+    const normalizedReview = normalizeReviewText(
+      `${reviewTitle} ${review}`
+    );
 
     createdReview = {
       userId: request.auth.uid,
@@ -301,31 +483,36 @@ exports.submitProductReview = onCall(async (request) => {
       products: [reviewedProduct],
       orderTotal: Number.isFinite(orderTotal) ? orderTotal : 0,
       rating,
+      reviewTitle,
       review,
-      status: 'pending',
+      normalizedReview,
+      status,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     };
 
     transaction.create(reviewRef, createdReview);
-    transaction.create(notificationRef, {
-      type: 'customer_review',
-      title: 'New Customer Review',
-      message: `${customerName} submitted a ${rating}-star review for ${productName} in order ${orderReference}.`.slice(0, 500),
-      relatedDocumentId: reviewId,
-      sourceCollection: 'customerReviews',
-      targetPage: '/admin-customer-reviews',
-      isRead: false,
-      readAt: null,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+
+    if (status === 'pending') {
+      transaction.create(notificationRef, {
+        type: 'customer_review',
+        title: 'New Customer Review',
+        message: `${customerName} submitted a ${rating}-star review for ${productName}.`.slice(0, 500),
+        relatedDocumentId: reviewId,
+        sourceCollection: 'customerReviews',
+        targetPage: '/admin-customer-reviews',
+        isRead: false,
+        readAt: null,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
   });
 
   return {
     reviewId,
     productId,
     productName: createdReview.productName,
-    status: 'pending',
+    status: createdReview.status,
   };
 });
 

@@ -25,7 +25,8 @@ function ProductReviews({ product }) {
     loading,
   } = usePublishedReviews();
   const reviews = getProductReviews(product?.id);
-  const { averageRating, reviewCount } = getProductReviewSummary(product?.id);
+  const { averageRating, reviewCount, ratingBreakdown } =
+    getProductReviewSummary(product?.id);
 
   return (
     <section className="product-customer-reviews" aria-labelledby="customer-reviews-title">
@@ -57,6 +58,21 @@ function ProductReviews({ product }) {
               {reviewCount.toLocaleString('en-IN')}{' '}
               {reviewCount === 1 ? 'review' : 'reviews'}
             </small>
+            <div className="product-rating-breakdown" aria-label="Rating breakdown">
+              {[5, 4, 3, 2, 1].map((rating) => (
+                <div key={rating} className="product-rating-breakdown-row">
+                  <span>{rating} stars</span>
+                  <span className="product-rating-breakdown-track">
+                    <span
+                      style={{
+                        width: `${reviewCount ? (ratingBreakdown[rating] / reviewCount) * 100 : 0}%`,
+                      }}
+                    />
+                  </span>
+                  <span>{ratingBreakdown[rating]}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </header>
@@ -112,6 +128,7 @@ function ProductReviews({ product }) {
                 ))}
               </div>
 
+              {review.reviewTitle && <h4>{review.reviewTitle}</h4>}
               {review.review && <p>{review.review}</p>}
             </article>
           ))}
