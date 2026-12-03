@@ -34,13 +34,24 @@ import {
   splitOrderItems,
 } from '../utils/orderItems';
 import {
-  getOrderAmount,
+  getConfirmedOrderRevenue,
   isCodOrder,
   isConfirmedPaidOrder,
   isPendingPaymentOrder,
 } from '../utils/orderPayments';
 
 import './OrderManagement.css';
+
+const COD_COLLECTION_MESSAGE =
+  'COD payment can only be collected after successful delivery.';
+
+const canCollectCodPayment = (order = {}) =>
+  isCodOrder(order) &&
+  !isConfirmedPaidOrder(order) &&
+  String(order.orderStatus || order.status || '').trim().toLowerCase() ===
+    'delivered' &&
+  String(order.paymentStatus || order.payment || '').trim().toLowerCase() ===
+    'due on delivery';
 
 const OrderStatusIcon = ({ status, size = 13 }) => {
   switch (status) {
@@ -423,7 +434,7 @@ function OrderManagement() {
   const totalRevenue = activeOrders
     .filter(isConfirmedPaidOrder)
     .reduce(
-      (total, order) => total + getOrderAmount(order),
+      (total, order) => total + getConfirmedOrderRevenue(order),
       0
     );
 
@@ -461,6 +472,11 @@ function OrderManagement() {
 
   const markCodPaymentCollected = async (order) => {
     if (!order || !isCodOrder(order) || isConfirmedPaidOrder(order)) return;
+
+    if (!canCollectCodPayment(order)) {
+      toast.error(COD_COLLECTION_MESSAGE);
+      return;
+    }
 
     if (order.status === 'Cancelled') {
       toast.error('Cancelled orders cannot be marked as collected.');
@@ -1150,9 +1166,7 @@ function OrderManagement() {
                 {selectedOrder.payment}
               </p>
 
-              {isCodOrder(selectedOrder) &&
-                !isConfirmedPaidOrder(selectedOrder) &&
-                selectedOrder.status !== 'Cancelled' && (
+              {canCollectCodPayment(selectedOrder) && (
                   <button
                     type="button"
                     className="order-collect-payment-button"
@@ -1161,6 +1175,15 @@ function OrderManagement() {
                     <IndianRupee size={15} />
                     Mark COD payment collected
                   </button>
+              )}
+
+              {isCodOrder(selectedOrder) &&
+                !isConfirmedPaidOrder(selectedOrder) &&
+                selectedOrder.status !== 'Cancelled' &&
+                !canCollectCodPayment(selectedOrder) && (
+                  <p role="status">
+                    {COD_COLLECTION_MESSAGE}
+                  </p>
                 )}
 
               {selectedOrder.status === 'Cancelled' &&

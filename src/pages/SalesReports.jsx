@@ -32,6 +32,11 @@ import {
 } from 'firebase/firestore';
 
 import { db } from '../firebase';
+import {
+  getConfirmedOrderRevenue,
+  getConfirmedOrderRevenueItems,
+  isConfirmedPaidOrder,
+} from '../utils/orderPayments';
 
 import './SalesReports.css';
 
@@ -91,22 +96,6 @@ const getProductCategory = (product) =>
   product.categoryName ||
   'Others';
 
-const getProductQuantity = (product) =>
-  Number(product.quantity || product.qty || 1);
-
-const getProductPrice = (product) =>
-  Number(
-    product.price ||
-    product.salePrice ||
-    product.unitPrice ||
-    0
-  );
-
-const isCancelled = (order) =>
-  ['cancelled', 'canceled', 'refunded'].includes(
-    String(order.orderStatus || '').toLowerCase()
-  );
-
 function SalesReports() {
   const [dateRange, setDateRange] = useState('7 Days');
   const [orders, setOrders] = useState([]);
@@ -139,9 +128,7 @@ function SalesReports() {
   const reportData = useMemo(() => {
     const today = new Date();
 
-    const validOrders = orders.filter(
-      (order) => !isCancelled(order)
-    );
+    const validOrders = orders.filter(isConfirmedPaidOrder);
 
     const periodOrders = validOrders.filter((order) => {
       const orderDate = getOrderDate(order);
@@ -179,7 +166,7 @@ function SalesReports() {
     });
 
     const totalRevenue = periodOrders.reduce(
-      (sum, order) => sum + Number(order.total || 0),
+      (sum, order) => sum + getConfirmedOrderRevenue(order),
       0
     );
 
@@ -197,7 +184,8 @@ function SalesReports() {
 
     // Revenue and order chart data
 
-    let chartData = [];
+    const getChartData = () => {
+      let chartData;
 
     if (dateRange === '7 Days') {
       chartData = Array.from({ length: 7 }, (_, index) => {
@@ -221,7 +209,7 @@ function SalesReports() {
             weekday: 'short',
           }),
           sales: dayOrders.reduce(
-            (sum, order) => sum + Number(order.total || 0),
+            (sum, order) => sum + getConfirmedOrderRevenue(order),
             0
           ),
           orders: dayOrders.length,
@@ -250,31 +238,30 @@ function SalesReports() {
             month: 'short',
           }),
           sales: monthOrders.reduce(
-            (sum, order) => sum + Number(order.total || 0),
+            (sum, order) => sum + getConfirmedOrderRevenue(order),
             0
           ),
           orders: monthOrders.length,
         };
       });
-    }
+      }
+
+      return chartData;
+    };
+
+    const chartData = getChartData();
 
     // Category-wise revenue
 
     const categoryTotals = {};
 
     periodOrders.forEach((order) => {
-      (Array.isArray(order.products) ? order.products : []).forEach(
-        (product) => {
-          const category = getProductCategory(product);
-          const quantity = getProductQuantity(product);
-          const price = getProductPrice(product);
+      getConfirmedOrderRevenueItems(order).forEach(({ product, revenue }) => {
+        const category = getProductCategory(product);
 
-          const revenue = price * quantity;
-
-          categoryTotals[category] =
-            (categoryTotals[category] || 0) + revenue;
-        }
-      );
+        categoryTotals[category] =
+          (categoryTotals[category] || 0) + revenue;
+      });
     });
 
     const categoryRevenue = Object.entries(categoryTotals)
@@ -303,26 +290,22 @@ function SalesReports() {
     const productTotals = {};
 
     periodOrders.forEach((order) => {
-      (Array.isArray(order.products) ? order.products : []).forEach(
-        (product) => {
-          const name = getProductName(product);
-          const category = getProductCategory(product);
-          const quantity = getProductQuantity(product);
-          const price = getProductPrice(product);
+      getConfirmedOrderRevenueItems(order).forEach(({ product, quantity, revenue }) => {
+        const name = getProductName(product);
+        const category = getProductCategory(product);
 
-          if (!productTotals[name]) {
-            productTotals[name] = {
-              name,
-              category,
-              sales: 0,
-              revenue: 0,
-            };
-          }
-
-          productTotals[name].sales += quantity;
-          productTotals[name].revenue += price * quantity;
+        if (!productTotals[name]) {
+          productTotals[name] = {
+            name,
+            category,
+            sales: 0,
+            revenue: 0,
+          };
         }
-      );
+
+        productTotals[name].sales += quantity;
+        productTotals[name].revenue += revenue;
+      });
     });
 
     const topProducts = Object.values(productTotals)

@@ -37,7 +37,8 @@ import {
 
 import { db } from '../firebase';
 import {
-  getOrderAmount,
+  getConfirmedOrderRevenue,
+  getConfirmedOrderRevenueItems,
   isConfirmedPaidOrder,
 } from '../utils/orderPayments';
 import './AdminDashboard.css';
@@ -142,15 +143,6 @@ const getProductQuantity = (product) => {
 
   return quantity > 0 ? quantity : 0;
 };
-
-const getProductPrice = (product) =>
-  toFiniteNumber(
-    product?.price ??
-    product?.salePrice ??
-    product?.unitPrice ??
-    product?.originalPrice ??
-    0
-  );
 
 const getOrderStatus = (order) =>
   String(order.orderStatus || 'Order Placed').trim() ||
@@ -608,7 +600,7 @@ function AdminDashboard() {
     const isInPeriod = (date, start, end) =>
       date && date >= start && date < end;
 
-    const orderTotal = (order) => getOrderAmount(order);
+    const orderTotal = (order) => getConfirmedOrderRevenue(order);
 
     const countUnits = (order) =>
       (Array.isArray(order.products) ? order.products : [])
@@ -734,7 +726,7 @@ function AdminDashboard() {
 
       if (!date) return;
 
-      const total = getOrderAmount(order);
+      const total = getConfirmedOrderRevenue(order);
 
       if (date.getFullYear() === dashboardYear) {
         salesData[date.getMonth()].sales += total;
@@ -808,17 +800,11 @@ function AdminDashboard() {
     const productTotals = new Map();
 
     validSalesOrders.forEach((order) => {
-      const products = Array.isArray(order.products)
-        ? order.products
-        : [];
-
-      products.forEach((product) => {
+      getConfirmedOrderRevenueItems(order).forEach(({ product, quantity, revenue }) => {
         const name = getProductName(product);
         const productId =
           product?.id || product?.productId || name.toLowerCase();
         const key = String(productId);
-        const quantity = getProductQuantity(product);
-        const revenue = getProductPrice(product) * quantity;
         const existing = productTotals.get(key);
 
         productTotals.set(key, {

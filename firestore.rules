@@ -1444,6 +1444,43 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
+    function canAdminCollectCodPayment() {
+      return isAdmin()
+        && resource.data.paymentMethod in ['Cash on Delivery', 'cod']
+        && resource.data.orderStatus == 'Delivered'
+        && resource.data.paymentStatus == 'Due on delivery'
+        && request.resource.data.paymentStatus == 'Paid'
+        && request.resource.data.paymentCollectedAt == request.time
+        && request.resource.data.paymentCollectedBy == request.auth.uid
+        && request.resource.data.paymentConfirmationSource
+          == 'admin_cod_collection'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'paymentStatus',
+          'paymentCollectedAt',
+          'paymentCollectedBy',
+          'paymentConfirmationSource',
+          'paymentHistory',
+          'updatedAt'
+        ]);
+    }
+
+    function canAdminUpdateOrder() {
+      let paymentFields = [
+        'paymentStatus',
+        'paymentCollectedAt',
+        'paymentCollectedBy',
+        'paymentConfirmationSource',
+        'paymentHistory'
+      ];
+      let changedFields = request.resource.data.diff(resource.data).affectedKeys();
+
+      return isAdmin()
+        && (
+          !changedFields.hasAny(paymentFields)
+          || canAdminCollectCodPayment()
+        );
+    }
+
     // USER PROFILES
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
@@ -1728,7 +1765,7 @@ service cloud.firestore {
         )
         && request.resource.data.userId == request.auth.uid;
 
-      allow update: if isAdmin()
+      allow update: if canAdminUpdateOrder()
         || canCompleteQuotationCheckout()
         || canCustomerCancelOrder()
         || canCustomerCancelOrderItem();
