@@ -51,7 +51,8 @@ import BulkOrderDrawer from '../components/BulkOrderDrawer';
 import './ProductDetails.css';
 
 const normalizeCatalogProduct = (item, fallbackId) => {
-  const curatedItem = applyCuratedProductMedia(item);
+  const safeItem = item && typeof item === 'object' ? item : {};
+  const curatedItem = applyCuratedProductMedia(safeItem);
   const images = Array.isArray(curatedItem.images) ? curatedItem.images : [];
 
   return {
@@ -266,7 +267,6 @@ function ProductDetails({
           return [String(normalizedProduct.id), normalizedProduct];
         })
       );
-
       try {
         const productSnapshot = await getDocs(collection(db, 'products'));
 
@@ -277,11 +277,12 @@ function ProductDetails({
           );
         });
       } catch (error) {
-        console.warn('Using local products for recommendations:', error);
+        console.warn('Using local products for similar products:', error);
       }
 
       if (active) {
-        setSimilarProducts(selectSimilarProducts([...productMap.values()]));
+        const catalog = [...productMap.values()];
+        setSimilarProducts(selectSimilarProducts(catalog));
       }
     };
 

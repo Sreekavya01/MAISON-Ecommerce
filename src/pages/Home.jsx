@@ -478,8 +478,16 @@ function Home({
         );
       },
       (error) => {
-        console.error('Product activity loading error:', error);
         setProductActivity([]);
+
+        // Product activity is an optional aggregate signal for homepage
+        // ranking. A rules mismatch or unavailable aggregate must never block
+        // the catalogue, and this collection contains no private customer
+        // activity data. The private activityEvents listener below remains
+        // scoped to the authenticated user's UID by Firestore rules.
+        if (error?.code !== 'permission-denied') {
+          console.warn('Product activity is unavailable; using catalogue fallback.', error);
+        }
       }
     );
   }, []);
