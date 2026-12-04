@@ -13,6 +13,7 @@ export const ADMIN_NOTIFICATION_TYPES = {
   QUOTATION_ACCEPTED: 'quotation_accepted',
   QUOTATION_REJECTED: 'quotation_rejected',
   CUSTOMER_REVIEW: 'customer_review',
+  SUPPORT_TICKET: 'support_ticket',
 };
 
 const NOTIFICATION_TITLES = {
@@ -27,6 +28,7 @@ const NOTIFICATION_TITLES = {
   [ADMIN_NOTIFICATION_TYPES.QUOTATION_ACCEPTED]: 'Quotation Accepted',
   [ADMIN_NOTIFICATION_TYPES.QUOTATION_REJECTED]: 'Quotation Rejected',
   [ADMIN_NOTIFICATION_TYPES.CUSTOMER_REVIEW]: 'New Customer Review',
+  [ADMIN_NOTIFICATION_TYPES.SUPPORT_TICKET]: 'New Support Ticket',
 };
 
 export const adminNotificationIds = {
@@ -38,6 +40,7 @@ export const adminNotificationIds = {
   returnRequest: (requestId) => `return_${requestId}`,
   contactMessage: (messageId) => `contact_${messageId}`,
   customerReview: (reviewId) => `review_${reviewId}`,
+  supportTicket: (ticketId) => `support_${ticketId}`,
   quotationDecision: (sourceCollection, requestId, decision) =>
     `quotation_decision_${sourceCollection}_${requestId}_${decision}`,
 };

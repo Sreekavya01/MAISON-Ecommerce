@@ -20,6 +20,7 @@ import {
   ShoppingCart,
   LogOut,
   MessageSquare,
+  Headphones,
   RotateCcw,
   FileText,
   Star,
@@ -37,6 +38,7 @@ const EMPTY_UNREAD_COUNTS = {
   returns: 0,
   contacts: 0,
   reviews: 0,
+  support: 0,
 };
 
 const NOTIFICATION_SIDEBAR_GROUPS = {
@@ -50,6 +52,7 @@ const NOTIFICATION_SIDEBAR_GROUPS = {
   return_requested: 'returns',
   contact_message: 'contacts',
   customer_review: 'reviews',
+  support_ticket: 'support',
 };
 
 function SidebarNotificationBadge({ count, label }) {
@@ -249,6 +252,20 @@ function AdminLayout() {
             <SidebarNotificationBadge
               count={unreadCounts.contacts}
               label="contact message notifications"
+            />
+          </NavLink>
+
+          <NavLink
+            to="/admin-support-tickets"
+            className={({ isActive }) =>
+              `admin-nav-item ${isActive ? 'active' : ''}`
+            }
+          >
+            <Headphones size={19} />
+            <span>Support Tickets</span>
+            <SidebarNotificationBadge
+              count={unreadCounts.support}
+              label="support ticket notifications"
             />
           </NavLink>
 

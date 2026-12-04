@@ -63,6 +63,7 @@ import SalesReports from './pages/SalesReports';
 import Notifications from './pages/Notifications';
 import AbandonedCarts from './pages/AbandonedCarts';
 import ContactMessages from './pages/ContactMessages';
+import SupportTickets from './pages/SupportTickets';
 import AdminReturnRequests from './pages/AdminReturnRequests';
 import AdminQuotations from './pages/AdminQuotations';
 import CustomerReviews from './pages/CustomerReviews';
@@ -427,6 +428,11 @@ function AppContent({
             <Route
               path="/admin-contact-messages"
               element={<ContactMessages />}
+            />
+
+            <Route
+              path="/admin-support-tickets"
+              element={<SupportTickets />}
             />
 
             <Route

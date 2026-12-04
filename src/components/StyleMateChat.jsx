@@ -4,12 +4,16 @@ import { Link } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
+  doc,
   onSnapshot,
   query,
+  serverTimestamp,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   Bot,
+  Headphones,
   LoaderCircle,
   MessageCircle,
   PackageSearch,
@@ -25,6 +29,13 @@ import {
 import { auth, db } from '../firebase';
 import { applyCuratedProductMedia } from '../data/products';
 import { getBudgetLimit, selectProductsForBudget } from '../utils/productSearch';
+import {
+  ADMIN_NOTIFICATION_TYPES,
+  addAdminNotificationWrite,
+  adminNotificationIds,
+} from '../utils/adminNotifications';
+
+import toast from 'react-hot-toast';
 
 import './StyleMateChat.css';
 
@@ -272,6 +283,33 @@ const canCancelOrder = (status) =>
     String(status || '').trim().toLowerCase()
   );
 
+const SUPPORT_ESCALATION_TERMS = [
+  'human',
+  'agent',
+  'support team',
+  'speak to someone',
+  'talk to someone',
+  'customer support',
+  'complaint',
+  'problem',
+  'issue',
+  'not working',
+  'wrong item',
+  'damaged',
+  'missing item',
+];
+
+const isSupportEscalationRequest = (message) => {
+  const text = String(message || '').toLowerCase();
+  return SUPPORT_ESCALATION_TERMS.some((term) => text.includes(term));
+};
+
+const getTicketDate = (value) => {
+  if (value?.toDate) return value.toDate().getTime();
+  const time = new Date(value || 0).getTime();
+  return Number.isNaN(time) ? 0 : time;
+};
+
 function ProductRecommendation({ product }) {
   return (
     <article className="stylemate-product-card">
@@ -325,6 +363,17 @@ function StyleMateChat() {
   const [ordersStatus, setOrdersStatus] = useState(
     auth.currentUser ? 'loading' : 'signed-out'
   );
+  const [supportTickets, setSupportTickets] = useState([]);
+  const [supportTicketsStatus, setSupportTicketsStatus] = useState('idle');
+  const [supportFormOpen, setSupportFormOpen] = useState(false);
+  const [supportTicketsVisible, setSupportTicketsVisible] = useState(false);
+  const [supportForm, setSupportForm] = useState({
+    name: auth.currentUser?.displayName || '',
+    email: auth.currentUser?.email || '',
+    phone: '',
+    description: '',
+  });
+  const [supportSubmitting, setSupportSubmitting] = useState(false);
   const inputRef = useRef(null);
   const messagesEndRef = useRef(null);
   const requestControllerRef = useRef(null);
@@ -379,11 +428,57 @@ function StyleMateChat() {
       setAuthReady(true);
       setOrdersStatus(user ? 'loading' : 'signed-out');
 
+      if (user && !user.isAnonymous) {
+        setSupportForm((current) => ({
+          ...current,
+          name: current.name || user.displayName || '',
+          email: current.email || user.email || '',
+        }));
+      }
+
       if (!user) setOrders([]);
+      if (!user || user.isAnonymous) {
+        setSupportTickets([]);
+        setSupportTicketsStatus(user?.isAnonymous ? 'signed-out' : 'idle');
+      }
     });
 
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (!isOpen || !authReady || !currentUser || currentUser.isAnonymous) {
+      return undefined;
+    }
+
+    setSupportTicketsStatus('loading');
+    const ticketsQuery = query(
+      collection(db, 'supportTickets'),
+      where('userId', '==', currentUser.uid)
+    );
+
+    const unsubscribe = onSnapshot(
+      ticketsQuery,
+      (snapshot) => {
+        const tickets = snapshot.docs
+          .map((ticketDocument) => ({
+            id: ticketDocument.id,
+            ...ticketDocument.data(),
+          }))
+          .sort((first, second) => getTicketDate(second.createdAt) - getTicketDate(first.createdAt));
+
+        setSupportTickets(tickets);
+        setSupportTicketsStatus('ready');
+      },
+      (error) => {
+        console.error('StyleMate support tickets loading error:', error);
+        setSupportTickets([]);
+        setSupportTicketsStatus('error');
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, currentUser, isOpen]);
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -482,6 +577,86 @@ function StyleMateChat() {
     window.requestAnimationFrame(() => inputRef.current?.focus());
   };
 
+  const openSupportForm = () => {
+    setSupportFormOpen(true);
+    window.requestAnimationFrame(() => {
+      document.getElementById('stylemate-support-name')?.focus();
+    });
+  };
+
+  const handleSupportFormChange = (event) => {
+    setSupportForm((current) => ({
+      ...current,
+      [event.target.name]: event.target.value,
+    }));
+  };
+
+  const submitSupportTicket = async (event) => {
+    event.preventDefault();
+
+    if (!currentUser || currentUser.isAnonymous) {
+      toast.error('Please sign in before contacting the support team.');
+      return;
+    }
+
+    const name = supportForm.name.trim();
+    const email = supportForm.email.trim();
+    const phone = supportForm.phone.trim();
+    const description = supportForm.description.trim();
+
+    if (!name || !email || !phone || !description) {
+      toast.error('Please complete every support field.');
+      return;
+    }
+
+    try {
+      setSupportSubmitting(true);
+      const ticketRef = doc(collection(db, 'supportTickets'));
+      const ticketId = `SUP-${ticketRef.id.slice(0, 10).toUpperCase()}`;
+      const ticketData = {
+        ticketId,
+        userId: currentUser.uid,
+        customerName: name,
+        email,
+        phone,
+        description: description.slice(0, 3000),
+        status: 'Pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      const batch = writeBatch(db);
+
+      batch.set(ticketRef, ticketData);
+      addAdminNotificationWrite(batch, {
+        id: adminNotificationIds.supportTicket(ticketRef.id),
+        type: ADMIN_NOTIFICATION_TYPES.SUPPORT_TICKET,
+        message: `${name} submitted support ticket ${ticketId}.`,
+        relatedDocumentId: ticketRef.id,
+        sourceCollection: 'supportTickets',
+        targetPage: '/admin-support-tickets',
+      });
+
+      await batch.commit();
+
+      setSupportFormOpen(false);
+      setSupportForm((current) => ({ ...current, phone: '', description: '' }));
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        {
+          id: createMessageId('assistant'),
+          role: 'assistant',
+          content: 'Your request has been submitted successfully. Our support team will contact you soon.',
+          productIds: [],
+        },
+      ]);
+    } catch (error) {
+      console.error('Support ticket submission error:', error);
+      toast.error('Unable to submit your support request. Please try again.');
+    } finally {
+      setSupportSubmitting(false);
+    }
+  };
+
   const getSafeCatalogueContext = () =>
     catalogue.slice(0, 80).map((product) => ({
       id: product.id,
@@ -536,6 +711,24 @@ function StyleMateChat() {
 
     setMessages(conversation);
     setInput('');
+
+    if (isSupportEscalationRequest(content)) {
+      setMessages([
+        ...conversation,
+        {
+          id: createMessageId('assistant'),
+          role: 'assistant',
+          content: currentUser && !currentUser.isAnonymous
+            ? 'I’m sorry you’re dealing with this. Would you like me to contact the MAISON support team?'
+            : 'I’m sorry you’re dealing with this. Please sign in, then I can help you contact the MAISON support team.',
+          productIds: [],
+          supportOffer: true,
+        },
+      ]);
+      setIsTyping(false);
+      return;
+    }
+
     setIsTyping(true);
 
     const controller = new AbortController();
@@ -644,6 +837,8 @@ function StyleMateChat() {
     if (!isOpen) {
       setCatalogueStatus('loading');
       setOrdersStatus(currentUser ? 'loading' : 'signed-out');
+      setSupportFormOpen(false);
+      setSupportTicketsVisible(false);
     }
 
     setIsOpen((open) => !open);
@@ -713,6 +908,15 @@ function StyleMateChat() {
                     <div className={`stylemate-bubble ${message.isError ? 'is-error' : ''}`}>
                       {message.content}
                     </div>
+                    {message.supportOffer && (
+                      <button
+                        type="button"
+                        className="stylemate-support-offer"
+                        onClick={openSupportForm}
+                      >
+                        Contact Support
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -741,6 +945,81 @@ function StyleMateChat() {
               )}
 
               <div ref={messagesEndRef} />
+
+              <div className="stylemate-support-tools">
+                <div className="stylemate-support-tools-heading">
+                  <Headphones size={15} />
+                  <strong>Need Human Support?</strong>
+                </div>
+                <div className="stylemate-support-tool-actions">
+                  <button type="button" onClick={openSupportForm}>
+                    Contact Support
+                  </button>
+                  {currentUser && !currentUser.isAnonymous && supportTickets.length > 0 && (
+                    <button
+                      type="button"
+                      className="stylemate-support-history-button"
+                      onClick={() => setSupportTicketsVisible((visible) => !visible)}
+                    >
+                      {supportTicketsVisible ? 'Hide Requests' : 'View Requests'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {supportFormOpen && (
+                <section className="stylemate-support-form-panel" aria-label="Contact support team">
+                  <div className="stylemate-support-form-heading">
+                    <div>
+                      <strong>Contact the support team</strong>
+                      <span>We’ll use these details to follow up with you.</span>
+                    </div>
+                    <button type="button" onClick={() => setSupportFormOpen(false)} aria-label="Close support form">
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  {(!currentUser || currentUser.isAnonymous) ? (
+                    <p className="stylemate-support-signin-note">
+                      Please <Link to="/login" onClick={() => setIsOpen(false)}>sign in</Link> to submit and view private support requests.
+                    </p>
+                  ) : (
+                    <form className="stylemate-support-form" onSubmit={submitSupportTicket}>
+                      <label htmlFor="stylemate-support-name">Name</label>
+                      <input id="stylemate-support-name" name="name" value={supportForm.name} onChange={handleSupportFormChange} maxLength={100} required />
+                      <label htmlFor="stylemate-support-email">Email</label>
+                      <input id="stylemate-support-email" name="email" type="email" value={supportForm.email} onChange={handleSupportFormChange} maxLength={150} required />
+                      <label htmlFor="stylemate-support-phone">Phone</label>
+                      <input id="stylemate-support-phone" name="phone" type="tel" value={supportForm.phone} onChange={handleSupportFormChange} maxLength={30} required />
+                      <label htmlFor="stylemate-support-description">What do you need help with?</label>
+                      <textarea id="stylemate-support-description" name="description" value={supportForm.description} onChange={handleSupportFormChange} maxLength={3000} rows={4} required />
+                      <button type="submit" disabled={supportSubmitting}>
+                        {supportSubmitting ? 'Submitting...' : 'Submit support request'}
+                      </button>
+                    </form>
+                  )}
+                </section>
+              )}
+
+              {supportTicketsVisible && currentUser && !currentUser.isAnonymous && supportTickets.length > 0 && (
+                <section className="stylemate-ticket-list" aria-label="Your support requests">
+                  <div className="stylemate-support-form-heading">
+                    <strong>Your support requests</strong>
+                    <span>{supportTicketsStatus === 'loading' ? 'Loading...' : 'Private to your account'}</span>
+                  </div>
+                  {supportTickets.map((ticket) => (
+                    <div className="stylemate-ticket-row" key={ticket.id}>
+                      <div>
+                        <strong>{ticket.ticketId}</strong>
+                        <span>{ticket.description}</span>
+                      </div>
+                      <em className={`stylemate-ticket-status status-${String(ticket.status || 'Pending').toLowerCase().replace(/\s+/g, '-')}`}>
+                        {ticket.status}
+                      </em>
+                    </div>
+                  ))}
+                </section>
+              )}
             </div>
 
             <aside className="stylemate-recommendations" aria-label="StyleMate product recommendations">

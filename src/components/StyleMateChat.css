@@ -115,6 +115,151 @@
   line-height: 1.5;
 }
 
+.stylemate-support-offer,
+.stylemate-support-tool-actions button,
+.stylemate-support-form button {
+  border: 1px solid var(--stylemate-navy);
+  border-radius: 18px;
+  color: #fff;
+  background: var(--stylemate-navy);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.stylemate-support-offer {
+  margin-top: 8px;
+  padding: 8px 12px;
+}
+
+.stylemate-support-tools,
+.stylemate-support-form-panel,
+.stylemate-ticket-list {
+  margin: 8px 0 4px 37px;
+  padding: 9px 10px;
+  border: 1px solid rgba(198, 161, 91, 0.35);
+  border-radius: 14px;
+  background: #fffdf8;
+}
+
+.stylemate-support-tools-heading,
+.stylemate-support-form-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--stylemate-navy);
+}
+
+.stylemate-support-tools-heading {
+  justify-content: flex-start;
+  color: var(--stylemate-gold);
+}
+
+.stylemate-support-tools-heading strong,
+.stylemate-support-form-heading strong {
+  font-size: 0.78rem;
+}
+
+.stylemate-support-tools-heading strong {
+  font-size: 0.72rem;
+}
+
+.stylemate-support-tools p,
+.stylemate-support-form-heading span,
+.stylemate-support-signin-note {
+  margin: 5px 0 9px;
+  color: #788397;
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.stylemate-support-form-heading > button {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  color: var(--stylemate-navy);
+  background: transparent;
+  cursor: pointer;
+}
+
+.stylemate-support-tool-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stylemate-support-tool-actions button,
+.stylemate-support-form button {
+  padding: 8px 11px;
+}
+
+.stylemate-support-tool-actions button {
+  padding: 6px 10px;
+  font-size: 0.66rem;
+}
+
+.stylemate-support-tool-actions .stylemate-support-history-button {
+  border-color: #d8d2c5;
+  color: var(--stylemate-navy);
+  background: #fff;
+}
+
+.stylemate-support-tool-actions span {
+  color: #788397;
+  font-size: 0.68rem;
+}
+
+.stylemate-support-form {
+  display: grid;
+  gap: 5px;
+}
+
+.stylemate-support-form label {
+  margin-top: 4px;
+  color: #53627a;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.stylemate-support-form input,
+.stylemate-support-form textarea {
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid #dedbd2;
+  border-radius: 8px;
+  outline: 0;
+  color: var(--stylemate-navy);
+  background: #fff;
+  font: inherit;
+  font-size: 0.75rem;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.stylemate-support-form input:focus,
+.stylemate-support-form textarea:focus {
+  border-color: var(--stylemate-gold);
+  box-shadow: 0 0 0 3px rgba(198, 161, 91, 0.12);
+}
+
+.stylemate-support-form button:disabled { cursor: wait; opacity: 0.55; }
+.stylemate-support-signin-note a { color: #2b6687; font-weight: 700; }
+
+.stylemate-ticket-list { display: grid; gap: 8px; }
+.stylemate-ticket-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid #eee9df; }
+.stylemate-ticket-row > div { display: grid; gap: 3px; min-width: 0; }
+.stylemate-ticket-row strong { color: var(--stylemate-navy); font-size: 0.7rem; }
+.stylemate-ticket-row span { overflow: hidden; color: #788397; font-size: 0.67rem; text-overflow: ellipsis; white-space: nowrap; }
+.stylemate-ticket-status { padding: 4px 7px; border-radius: 10px; font-size: 0.6rem; font-style: normal; font-weight: 800; white-space: nowrap; }
+.stylemate-ticket-status.status-pending { color: #94631f; background: #fff1d8; }
+.stylemate-ticket-status.status-in-progress { color: #365b91; background: #eaf0fa; }
+.stylemate-ticket-status.status-resolved { color: #28704a; background: #e8f4ec; }
+
 @keyframes stylemate-open {
   from {
     opacity: 0;
@@ -655,6 +800,12 @@
 
   .stylemate-message-row.is-assistant {
     padding-right: 8px;
+  }
+
+  .stylemate-support-tools,
+  .stylemate-support-form-panel,
+  .stylemate-ticket-list {
+    margin-left: 0;
   }
 }
 

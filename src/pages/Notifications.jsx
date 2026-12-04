@@ -74,6 +74,7 @@ const notificationIcons = {
   return_requested: RotateCcw,
   contact_message: MessageSquare,
   customer_review: Star,
+  support_ticket: MessageCircle,
 };
 
 const notificationLabels = {
@@ -87,6 +88,7 @@ const notificationLabels = {
   return_requested: 'Return / replacement',
   contact_message: 'Contact message',
   customer_review: 'Customer review',
+  support_ticket: 'Support ticket',
 };
 
 const getDate = (value) => {
