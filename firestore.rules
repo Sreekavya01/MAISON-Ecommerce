@@ -1223,6 +1223,26 @@ service cloud.firestore {
         && getAfter(contactPath).data.createdAt == request.time;
     }
 
+    function isValidSupportTicketNotification(notificationId) {
+      let notification = request.resource.data;
+      let ticketPath = /databases/$(database)/documents/supportTickets/$(notification.relatedDocumentId);
+
+      return notificationId == 'support_' + notification.relatedDocumentId
+        && matchesNotification(
+          'support_ticket',
+          'New Support Ticket',
+          'supportTickets',
+          '/admin-support-tickets'
+        )
+        && isSignedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && existsAfter(ticketPath)
+        && getAfter(ticketPath).data.userId == request.auth.uid
+        && getAfter(ticketPath).data.status == 'Pending'
+        && getAfter(ticketPath).data.createdAt == request.time
+        && getAfter(ticketPath).data.updatedAt == request.time;
+    }
+
     function isValidCustomerReviewNotification(notificationId) {
       let notification = request.resource.data;
       let reviewPath = /databases/$(database)/documents/customerReviews/$(notification.relatedDocumentId);
@@ -1343,6 +1363,7 @@ service cloud.firestore {
           || isValidBulkOrderNotification(notificationId)
           || isValidReturnNotification(notificationId)
           || isValidContactNotification(notificationId)
+          || isValidSupportTicketNotification(notificationId)
           || isValidCustomerReviewNotification(notificationId)
           || isValidQuotationDecisionNotification(notificationId)
         );
@@ -2109,6 +2130,76 @@ service cloud.firestore {
         );
 
       allow read, update, delete: if isAdmin();
+    }
+
+    // CUSTOMER SUPPORT TICKETS
+    match /supportTickets/{ticketId} {
+      allow get, list: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && resource.data.userId == request.auth.uid
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.keys().hasAll([
+          'ticketId',
+          'userId',
+          'customerName',
+          'email',
+          'phone',
+          'description',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ticketId',
+          'userId',
+          'customerName',
+          'email',
+          'phone',
+          'description',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.ticketId is string
+        && request.resource.data.ticketId.size() > 0
+        && request.resource.data.ticketId.size() <= 40
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() > 0
+        && request.resource.data.customerName.size() <= 100
+        && request.resource.data.email is string
+        && request.resource.data.email.size() > 0
+        && request.resource.data.email.size() <= 150
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() > 0
+        && request.resource.data.phone.size() <= 30
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 3000
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt', 'resolvedAt'])
+        && request.resource.data.status in [
+          'Pending',
+          'In Progress',
+          'Resolved'
+        ]
+        && request.resource.data.updatedAt == request.time
+        && (
+          request.resource.data.get('resolvedAt', null) == null
+          || request.resource.data.resolvedAt is timestamp
+        );
+
+      allow delete: if false;
     }
 
     // NORMAL QUOTATION REQUESTS

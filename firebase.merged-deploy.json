@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "rules": "firestore.rules.merged",
+    "indexes": "firestore.indexes.json"
+  }
+}

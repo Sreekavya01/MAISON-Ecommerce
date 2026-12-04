@@ -40,6 +40,47 @@ import SEO from '../components/SEO';
 
 import './Login.css';
 
+const getProductionUserRole = async (user) => {
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
+  const idToken = await user.getIdToken();
+  const profileUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents/users/${encodeURIComponent(user.uid)}`;
+
+  let response;
+  try {
+    response = await fetch(profileUrl, {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+  } catch (error) {
+    error.code = 'auth/role-lookup-failed';
+    throw error;
+  }
+
+  if (response.status === 404) return {};
+
+  if (!response.ok) {
+    const error = new Error('Unable to read the Firebase user profile.');
+    error.code = response.status === 403
+      ? 'auth/role-lookup-permission-denied'
+      : 'auth/role-lookup-failed';
+    throw error;
+  }
+
+  const document = await response.json();
+  console.log('ADMIN ROLE DEBUG:', {
+  projectId,
+  uid: user.uid,
+  status: response.status,
+  firestoreRole: document.fields?.role?.stringValue,
+});
+  return {
+    role: document.fields?.role?.stringValue || '',
+  };
+};
+
 function Login() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -79,9 +120,15 @@ function Login() {
       ? userSnapshot.data()
       : {};
 
+    const roleData = await getProductionUserRole(user);
+    console.log('ROLE DATA:', roleData);
+
     // Never change an existing admin account.
-    if (existingData.role === 'admin') {
-      return existingData;
+    if (roleData.role === 'admin') {
+      return {
+        ...existingData,
+        ...roleData,
+      };
     }
 
     // Do not automatically change another existing role.
@@ -208,6 +255,10 @@ function Login() {
           'Network error. Please check your internet connection.',
         'auth/persistence-unavailable':
           'Unable to save your sign-in session in this browser.',
+        'auth/role-lookup-permission-denied':
+          'Unable to verify your account role. Please try again.',
+        'auth/role-lookup-failed':
+          'Unable to verify your account role. Please try again.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };
@@ -296,6 +347,10 @@ function Login() {
           'Too many attempts. Please try again later.',
         'auth/persistence-unavailable':
           'Unable to save your sign-in session in this browser.',
+        'auth/role-lookup-permission-denied':
+          'Unable to verify your account role. Please try again.',
+        'auth/role-lookup-failed':
+          'Unable to verify your account role. Please try again.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };

@@ -3,7 +3,6 @@ import { initializeApp } from "firebase/app";
 import {
   browserLocalPersistence,
   browserSessionPersistence,
-  connectAuthEmulator,
   getAuth,
   setPersistence,
 } from "firebase/auth";
@@ -29,6 +28,11 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
+// During local development the app database may use the Firestore Emulator,
+// but authentication roles must still come from the real Firebase project.
+const useLocalDataEmulators =
+  import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS !== 'false';
+
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const functions = getFunctions(app);
@@ -42,17 +46,10 @@ export const setAuthPersistence = (rememberMe) =>
     rememberMe ? browserLocalPersistence : browserSessionPersistence
   );
 
-// Local emulators are opt-out during Vite development and are never enabled
-// in production builds. Set VITE_USE_FIREBASE_EMULATORS=false for a local
-// development session that intentionally targets the configured Firebase
-// project instead.
-const useLocalFirebaseEmulators =
-  import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS !== 'false';
-
-if (useLocalFirebaseEmulators) {
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099', {
-    disableWarnings: true,
-  });
+// Firebase Auth always uses the configured production Firebase project so
+// Google Sign-In works in local development and deployed builds. Firestore
+// and Functions may still use local emulators during Vite development.
+if (useLocalDataEmulators) {
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
   connectFunctionsEmulator(functions, '127.0.0.1', 5001);
 }

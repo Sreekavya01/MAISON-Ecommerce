@@ -116,13 +116,52 @@ function AdminRoute() {
       }
 
       try {
-        const userDoc = await getDoc(
-          doc(db, 'users', user.uid)
-        );
+        // Get the real Firebase project ID.
+        const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
+
+        if (!projectId) {
+          throw new Error('Firebase project ID is missing.');
+        }
+
+        // Get the authenticated user's Firebase ID token.
+        const idToken = await user.getIdToken();
+
+        // Read only this authenticated user's production profile.
+        const profileUrl =
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+            projectId
+          )}/databases/(default)/documents/users/${encodeURIComponent(
+            user.uid
+          )}`;
+
+        const response = await fetch(profileUrl, {
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+          },
+        });
+
+        // No profile means the user is not an administrator.
+        if (response.status === 404) {
+          if (active) setStatus('unauthorized');
+          return;
+        }
+
+        // Permission and server errors should not silently redirect
+        // the user to the customer dashboard.
+        if (!response.ok) {
+          throw new Error(
+            `Admin verification failed with status ${response.status}.`
+          );
+        }
+
+        const userDocument = await response.json();
+
+        const role =
+          userDocument.fields?.role?.stringValue || '';
 
         if (!active) return;
 
-        if (userDoc.exists() && userDoc.data().role === 'admin') {
+        if (role === 'admin') {
           setStatus('admin');
         } else {
           setStatus('unauthorized');
@@ -186,11 +225,19 @@ function AppContent({
   const location = useLocation();
 
   const isAdminPage = location.pathname.startsWith('/admin');
-  const footerHiddenPaths = ['/login', '/checkout', '/order-confirmation'];
+
+  const footerHiddenPaths = [
+    '/login',
+    '/checkout',
+    '/order-confirmation',
+  ];
+
   const showFooter =
     !isAdminPage &&
     !footerHiddenPaths.some(
-      (path) => location.pathname === path || location.pathname.startsWith(`${path}/`)
+      (path) =>
+        location.pathname === path ||
+        location.pathname.startsWith(`${path}/`)
     );
 
   return (
@@ -345,7 +392,10 @@ function AppContent({
 
         <Route path="/my-addresses" element={<MyAddresses />} />
 
-        <Route path="/bulk-orders" element={<Navigate to="/shop" replace />} />
+        <Route
+          path="/bulk-orders"
+          element={<Navigate to="/shop" replace />}
+        />
 
         <Route
           path="/invoice"
@@ -364,13 +414,25 @@ function AppContent({
           }
         />
 
-        <Route path="/privacy-policy" element={<PolicyPage policy="privacy" />} />
+        <Route
+          path="/privacy-policy"
+          element={<PolicyPage policy="privacy" />}
+        />
 
-        <Route path="/terms-and-conditions" element={<PolicyPage policy="terms" />} />
+        <Route
+          path="/terms-and-conditions"
+          element={<PolicyPage policy="terms" />}
+        />
 
-        <Route path="/return-policy" element={<PolicyPage policy="returns" />} />
+        <Route
+          path="/return-policy"
+          element={<PolicyPage policy="returns" />}
+        />
 
-        <Route path="/shipping-policy" element={<PolicyPage policy="shipping" />} />
+        <Route
+          path="/shipping-policy"
+          element={<PolicyPage policy="shipping" />}
+        />
 
         {/* OLD ADMIN LOGIN REDIRECT */}
 
@@ -530,7 +592,7 @@ function App() {
               'users',
               user.uid,
               'cart',
-                cartItemKey
+              cartItemKey
             );
 
             await runTransaction(db, async (transaction) => {
