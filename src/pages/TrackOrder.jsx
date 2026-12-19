@@ -27,12 +27,13 @@ import {
   getActiveOrderPricing,
   splitOrderItems,
 } from '../utils/orderItems';
+import { isCodOrder } from '../utils/orderPayments';
+import { getOrderStatus } from '../utils/orderStatus';
 import './TrackOrder.css';
 
 const originalOrderTrackingSteps = [
   {
     label: 'Order Placed',
-    journeyLabel: 'ORIGINAL ORDER JOURNEY',
     statuses: ['Order Placed', 'Pending'],
     description: 'Your original order was placed successfully.',
     icon: Package,
@@ -44,9 +45,9 @@ const originalOrderTrackingSteps = [
     icon: CheckCircle,
   },
   {
-    label: 'Processing',
-    statuses: ['Processing'],
-    description: 'Your original order is being prepared for dispatch.',
+    label: 'Packed',
+    statuses: ['Packed', 'Processing'],
+    description: 'Your original order has been packed for dispatch.',
     icon: Clock,
   },
   {
@@ -270,6 +271,10 @@ const findHistoryEntry = (history, statuses) => {
 
 const getCurrentStepIndex = (steps, currentStatus, history) => {
   const normalizedCurrentStatus = normalizeStatus(currentStatus);
+  if (normalizedCurrentStatus === 'failed') {
+    return steps.findIndex((step) => step.label === 'Out for Delivery');
+  }
+
   const directIndex = steps.findIndex((step) =>
     step.statuses.map(normalizeStatus).includes(normalizedCurrentStatus)
   );
@@ -302,8 +307,10 @@ function TrackingTimeline({
       {steps.map((step, index) => {
         const StepIcon = step.icon;
         const historyEntry = findHistoryEntry(history, step.statuses);
-        const isCompleted = index <= currentStepIndex;
-        const isCurrent = !rejected && index === currentStepIndex;
+        const isCompleted = rejected
+          ? index < currentStepIndex
+          : index <= currentStepIndex;
+        const isCurrent = index === currentStepIndex;
         const fallbackDate =
           index === 0
             ? createdAt
@@ -472,8 +479,15 @@ function TrackOrder() {
   const orderHistory = Array.isArray(order?.trackingHistory)
     ? order.trackingHistory
     : [];
+  const currentOrderStatus = getOrderStatus(order || {});
   const { activeItems, cancelledItems } = splitOrderItems(order || {});
   const orderPricing = getActiveOrderPricing(order || {});
+  const codOrder = isCodOrder(order || {});
+  const customerPaymentStatus = codOrder
+    ? String(order?.paymentStatus || '').toLowerCase() === 'paid'
+      ? 'Paid'
+      : 'Payment Due'
+    : order?.paymentStatus || 'Payment status unavailable';
   const summaryProduct =
     activeItems[0]?.product || cancelledItems[0]?.product || null;
 
@@ -612,7 +626,7 @@ function TrackOrder() {
               <div className="track-order-summary-copy">
                 <span>ORIGINAL ORDER</span>
                 <h2>
-                  Original Order – {order.orderStatus || 'Order Placed'}
+                  Original Order – {currentOrderStatus}
                 </h2>
                 <p>
                   {activeItems.length}{' '}
@@ -635,7 +649,7 @@ function TrackOrder() {
               </div>
               <div>
                 <span>
-                  {normalizeStatus(order.orderStatus) === 'delivered'
+                  {normalizeStatus(currentOrderStatus) === 'delivered'
                     ? 'DELIVERED TO'
                     : 'DELIVERY TO'}
                 </span>
@@ -643,6 +657,16 @@ function TrackOrder() {
                   {order.customer?.fullName || 'Customer'}
                   {order.customer?.city ? `, ${order.customer.city}` : ''}
                 </strong>
+              </div>
+              <div>
+                <span>PAYMENT METHOD</span>
+                <strong>
+                  {codOrder ? 'Cash on Delivery' : order.paymentMethod || 'Not available'}
+                </strong>
+              </div>
+              <div>
+                <span>PAYMENT STATUS</span>
+                <strong>{customerPaymentStatus}</strong>
               </div>
               <div>
                 <span>ORDER TOTAL</span>
@@ -694,23 +718,58 @@ function TrackOrder() {
               <article className="track-order-service-card track-order-order-card">
                 <div className="track-order-service-header">
                   <div>
-                    <span>COMPLETE ORDER JOURNEY</span>
-                    <h3>Order Tracking</h3>
-                    <p>Live updates for your original MAISON order.</p>
+                    <span>MAISON ORDER JOURNEY</span>
+                    <h3>Track Your Order</h3>
+                    <p>Live updates from MAISON and your delivery partner.</p>
                   </div>
 
-                  <div className="track-order-service-status">
+                  <div className={`track-order-service-status${
+                    currentOrderStatus === 'Failed' ? ' rejected' : ''
+                  }`}>
                     <Package size={15} />
-                    {order.orderStatus || 'Order Placed'}
+                    {currentOrderStatus}
                   </div>
                 </div>
 
+                {(order.assignedDeliveryPartnerName || order.courier || order.trackingId) && (
+                  <div className="track-order-service-meta">
+                    {order.assignedDeliveryPartnerName && (
+                      <div>
+                        <span>DELIVERY PARTNER</span>
+                        <strong>{order.assignedDeliveryPartnerName}</strong>
+                      </div>
+                    )}
+                    {order.courier && (
+                      <div>
+                        <span>COURIER</span>
+                        <strong>{order.courier}</strong>
+                      </div>
+                    )}
+                    {order.trackingId && (
+                      <div>
+                        <span>COURIER TRACKING ID</span>
+                        <strong>{order.trackingId}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {currentOrderStatus === 'Failed' && order.deliveryFailureReason && (
+                  <div className="track-order-service-rejected track-order-delivery-failure">
+                    <XCircle size={16} />
+                    <span>
+                      <strong>Delivery failed:</strong> {order.deliveryFailureReason}
+                    </span>
+                  </div>
+                )}
+
                 <TrackingTimeline
                   steps={originalOrderTrackingSteps}
-                  currentStatus={order.orderStatus || 'Order Placed'}
+                  currentStatus={currentOrderStatus}
                   history={orderHistory}
                   createdAt={order.createdAt}
-                  updatedAt={order.updatedAt}
+                  updatedAt={order.deliveryUpdatedAt || order.updatedAt}
+                  rejected={currentOrderStatus === 'Failed'}
                 />
               </article>
             </div>

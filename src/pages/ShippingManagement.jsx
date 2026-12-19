@@ -21,6 +21,7 @@ import {
   collection,
   onSnapshot,
   doc,
+  getDocs,
   updateDoc,
   arrayUnion,
   serverTimestamp,
@@ -30,7 +31,9 @@ import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../firebase';
 import toast from 'react-hot-toast';
 import { splitOrderItems } from '../utils/orderItems';
+import { isCodOrder } from '../utils/orderPayments';
 import { recordDeliveredPurchaseStats } from '../utils/productActivity';
+import { getOrderStatus } from '../utils/orderStatus';
 
 import './ShippingManagement.css';
 
@@ -42,6 +45,7 @@ const ShippingStatusIcon = ({ status, size = 12 }) => {
       return <CheckCircle size={size} strokeWidth={2.3} aria-hidden="true" />;
     case 'Order Placed':
     case 'Processing':
+    case 'Packed':
       return <Package size={size} strokeWidth={2.3} aria-hidden="true" />;
     case 'Shipped':
     case 'In Transit':
@@ -55,14 +59,19 @@ const ShippingStatusIcon = ({ status, size = 12 }) => {
 };
 
 const statuses = [
-  'Processing',
   'Order Placed',
   'Order Confirmed',
+  'Packed',
   'Shipped',
   'In Transit',
   'Out for Delivery',
   'Delivered',
+  // Legacy values remain available for existing orders.
+  'Pending',
+  'Confirmed',
+  'Processing',
   'Delayed',
+  'Failed',
 ];
 
 const courierOptions = [
@@ -76,7 +85,8 @@ const courierOptions = [
 
 const shipmentProgressSteps = [
   'Order Placed',
-  'Processing',
+  'Order Confirmed',
+  'Packed',
   'Shipped',
   'In Transit',
   'Out for Delivery',
@@ -130,14 +140,16 @@ const getShipmentProgressIndex = shipment => {
   const getIndex = status => {
     const normalisedStatus = String(status || '').toLowerCase();
 
-    if (
-      [
-        'pending',
-        'confirmed',
-        'order confirmed',
-      ].includes(normalisedStatus)
-    ) {
+    if (normalisedStatus === 'pending') {
       return 0;
+    }
+
+    if (normalisedStatus === 'confirmed' || normalisedStatus === 'order confirmed') {
+      return shipmentProgressSteps.indexOf('Order Confirmed');
+    }
+
+    if (normalisedStatus === 'processing') {
+      return shipmentProgressSteps.indexOf('Packed');
     }
 
     return shipmentProgressSteps.findIndex(
@@ -251,6 +263,11 @@ const convertOrderToShipment = (order, documentId) => {
 
     courier: order.courier || '',
     trackingId: order.trackingId || '',
+    assignedDeliveryPartnerId: order.assignedDeliveryPartnerId || '',
+    assignedDeliveryPartnerName: order.assignedDeliveryPartnerName || '',
+    deliveryAssignedAt: order.deliveryAssignedAt || null,
+    deliveryStatus: order.deliveryStatus || '',
+    deliveryFailureReason: order.deliveryFailureReason || '',
 
     shippedDate: order.shippedDate || '',
     shippedDateISO: order.shippedDateISO || '',
@@ -258,7 +275,7 @@ const convertOrderToShipment = (order, documentId) => {
     estimatedDate: order.estimatedDate || '',
     estimatedDateISO: order.estimatedDateISO || '',
 
-    status: order.orderStatus || 'Order Placed',
+    status: getOrderStatus(order),
     trackingHistory: Array.isArray(order.trackingHistory)
       ? order.trackingHistory
       : [],
@@ -354,6 +371,7 @@ const sendCustomerShippingUpdateEmail = async (
 
 function ShippingManagement() {
   const [shipments, setShipments] = useState([]);
+  const [deliveryPartners, setDeliveryPartners] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -368,6 +386,37 @@ function ShippingManagement() {
     setTrackingCopied(false);
     setSelectedShipment(shipment);
   };
+
+  useEffect(() => {
+    let active = true;
+
+    const loadDeliveryPartners = async () => {
+      try {
+        const usersSnapshot = await getDocs(collection(db, 'users'));
+        const partners = usersSnapshot.docs.flatMap(userDocument => {
+          const user = userDocument.data();
+          if (user.role !== 'deliveryPartner') return [];
+
+          return [{
+            uid: userDocument.id,
+            name: user.name || user.fullName || user.email || 'Delivery Partner',
+            email: user.email || '',
+          }];
+        });
+
+        if (active) setDeliveryPartners(partners);
+      } catch (error) {
+        console.error('Delivery partner list error:', error);
+        toast.error('Unable to load delivery partners.');
+      }
+    };
+
+    loadDeliveryPartners();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const copyTrackingId = async () => {
     const trackingId = selectedShipment?.trackingId?.trim();
@@ -485,6 +534,33 @@ function ShippingManagement() {
     }
   };
 
+  const assignDeliveryPartner = (shipment, partnerUid) => {
+    if (
+      shipment.status === 'Cancelled' ||
+      shipment.status === 'Delivered'
+    ) {
+      toast.error('Completed or cancelled deliveries cannot be reassigned.');
+      return;
+    }
+
+    if (shipment.assignedDeliveryPartnerId === partnerUid) return;
+
+    const partner = deliveryPartners.find(
+      deliveryPartner => deliveryPartner.uid === partnerUid
+    );
+    const isAssigned = Boolean(partner);
+
+    updateShipment(shipment.id, {
+      assignedDeliveryPartnerId: partner?.uid || null,
+      assignedDeliveryPartnerName: partner?.name || null,
+      deliveryAssignedAt: isAssigned ? serverTimestamp() : null,
+      deliveryStatus: isAssigned ? 'Assigned' : null,
+      deliveryAcceptedAt: null,
+      deliveryFailureReason: null,
+      deliveryUpdatedAt: serverTimestamp(),
+    });
+  };
+
   // UPDATE SHIPMENT STATUS
 
   const updateStatus = async (shipmentId, newStatus) => {
@@ -505,6 +581,15 @@ function ShippingManagement() {
     }
 
     if (shipment.status === newStatus) return;
+
+    if (
+      newStatus === 'Delivered' &&
+      isCodOrder(shipment) &&
+      String(shipment.paymentStatus || '').toLowerCase() !== 'paid'
+    ) {
+      toast.error('Collect the COD payment before marking this order delivered.');
+      return;
+    }
 
     if (shipment.source !== 'customer-order') {
       setShipments(previous =>
@@ -534,6 +619,14 @@ function ShippingManagement() {
     try {
       const orderUpdate = {
         orderStatus: newStatus,
+        deliveryStatus: [
+          'In Transit',
+          'Out for Delivery',
+          'Delivered',
+          'Failed',
+        ].includes(newStatus)
+          ? newStatus
+          : null,
         trackingHistory: arrayUnion(historyEntry),
         updatedAt: serverTimestamp(),
       };
@@ -835,6 +928,8 @@ function ShippingManagement() {
               <tr>
                 <th>ORDER ID</th>
                 <th>CUSTOMER</th>
+                <th>DELIVERY PARTNER</th>
+                <th>DELIVERY STATUS</th>
                 <th>COURIER</th>
                 <th>TRACKING ID</th>
                 <th>EXPECTED DELIVERY</th>
@@ -848,7 +943,7 @@ function ShippingManagement() {
               {loading ? (
 
                 <tr>
-                  <td colSpan="7" className="shipping-empty">
+                  <td colSpan="9" className="shipping-empty">
                     Loading shipments...
                   </td>
                 </tr>
@@ -874,6 +969,22 @@ function ShippingManagement() {
                         <span className="shipping-cancelled-items-count">
                           {shipment.cancelledItems.length} item(s) cancelled
                         </span>
+                      )}
+                    </td>
+
+                    <td>{shipment.assignedDeliveryPartnerName || 'Unassigned'}</td>
+
+                    <td>
+                      {shipment.assignedDeliveryPartnerId ? (
+                        <span
+                          className={`shipping-status ${getStatusClass(
+                            shipment.status
+                          )}`}
+                        >
+                          {shipment.status}
+                        </span>
+                      ) : (
+                        '—'
                       )}
                     </td>
 
@@ -925,7 +1036,7 @@ function ShippingManagement() {
               ) : (
 
                 <tr>
-                  <td colSpan="7" className="shipping-empty">
+                  <td colSpan="9" className="shipping-empty">
                     No shipments found.
                   </td>
                 </tr>
@@ -1097,6 +1208,30 @@ function ShippingManagement() {
                 </strong>
               </div>
 
+              <div>
+                <span>Delivery Partner Status</span>
+                <strong>
+                  {selectedShipment.assignedDeliveryPartnerId
+                    ? selectedShipment.status
+                    : 'Not assigned'}
+                </strong>
+              </div>
+
+              {selectedShipment.assignedDeliveryPartnerId && (
+                <div>
+                  <span>Partner Assigned On</span>
+                  <strong>{formatCancellationDate(selectedShipment.deliveryAssignedAt)}</strong>
+                </div>
+              )}
+
+              {selectedShipment.status === 'Failed' &&
+                selectedShipment.deliveryFailureReason && (
+                  <div className="shipping-delivery-failure-reason">
+                    <span>Failure Reason</span>
+                    <strong>{selectedShipment.deliveryFailureReason}</strong>
+                  </div>
+                )}
+
             </div>
 
             <section
@@ -1179,6 +1314,49 @@ function ShippingManagement() {
                 </div>
 
                 <div className="shipping-controls-grid">
+
+                {/* DELIVERY PARTNER ASSIGNMENT */}
+
+                <div className="shipping-status-update">
+                  <label htmlFor="delivery-partner-assignment">
+                    Assign Delivery Partner
+                  </label>
+
+                  <select
+                    id="delivery-partner-assignment"
+                    value={selectedShipment.assignedDeliveryPartnerId || ''}
+                    disabled={
+                      selectedShipment.status === 'Cancelled' ||
+                      selectedShipment.status === 'Delivered'
+                    }
+                    onChange={event =>
+                      assignDeliveryPartner(selectedShipment, event.target.value)
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {selectedShipment.assignedDeliveryPartnerId &&
+                      !deliveryPartners.some(
+                        partner =>
+                          partner.uid ===
+                          selectedShipment.assignedDeliveryPartnerId
+                      ) && (
+                        <option
+                          value={selectedShipment.assignedDeliveryPartnerId}
+                        >
+                          {selectedShipment.assignedDeliveryPartnerName ||
+                            'Assigned delivery partner'}
+                        </option>
+                      )}
+                    {deliveryPartners.map(partner => (
+                      <option key={partner.uid} value={partner.uid}>
+                        {partner.name}
+                        {partner.email && partner.email !== partner.name
+                          ? ` · ${partner.email}`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 {/* COURIER PARTNER */}
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import {
@@ -17,6 +17,7 @@ import {
   signOut,
   GoogleAuthProvider,
   signInWithPopup,
+  onAuthStateChanged,
 } from 'firebase/auth';
 
 import {
@@ -28,6 +29,11 @@ import {
 } from 'firebase/firestore';
 
 import { auth, db, setAuthPersistence } from '../firebase';
+import {
+  getRoleDestination,
+  getUserProfile,
+  getUserRole,
+} from '../utils/userRoles';
 
 import {
   ADMIN_NOTIFICATION_TYPES,
@@ -39,47 +45,6 @@ import toast from 'react-hot-toast';
 import SEO from '../components/SEO';
 
 import './Login.css';
-
-const getProductionUserRole = async (user) => {
-  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
-  const idToken = await user.getIdToken();
-  const profileUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    projectId
-  )}/databases/(default)/documents/users/${encodeURIComponent(user.uid)}`;
-
-  let response;
-  try {
-    response = await fetch(profileUrl, {
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-      },
-    });
-  } catch (error) {
-    error.code = 'auth/role-lookup-failed';
-    throw error;
-  }
-
-  if (response.status === 404) return {};
-
-  if (!response.ok) {
-    const error = new Error('Unable to read the Firebase user profile.');
-    error.code = response.status === 403
-      ? 'auth/role-lookup-permission-denied'
-      : 'auth/role-lookup-failed';
-    throw error;
-  }
-
-  const document = await response.json();
-  console.log('ADMIN ROLE DEBUG:', {
-  projectId,
-  uid: user.uid,
-  status: response.status,
-  firestoreRole: document.fields?.role?.stringValue,
-});
-  return {
-    role: document.fields?.role?.stringValue || '',
-  };
-};
 
 function Login() {
   const navigate = useNavigate();
@@ -97,6 +62,7 @@ function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const redirectInProgress = useRef(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -112,7 +78,7 @@ function Login() {
   };
 
   // CREATE OR REPAIR CUSTOMER PROFILE
-  const ensureUserProfile = async (user, registrationName = '') => {
+  const ensureUserProfile = useCallback(async (user, registrationName = '') => {
     const userRef = doc(db, 'users', user.uid);
     const userSnapshot = await getDoc(userRef);
 
@@ -120,14 +86,13 @@ function Login() {
       ? userSnapshot.data()
       : {};
 
-    const roleData = await getProductionUserRole(user);
-    console.log('ROLE DATA:', roleData);
+    const role = await getUserRole(user);
 
     // Never change an existing admin account.
-    if (roleData.role === 'admin') {
+    if (role === 'admin') {
       return {
         ...existingData,
-        ...roleData,
+        role,
       };
     }
 
@@ -198,27 +163,71 @@ function Login() {
       ...existingData,
       ...userData,
     };
-  };
+  }, []);
 
   // REDIRECT USER BASED ON FIRESTORE ROLE
-  const redirectUser = async (user) => {
-    const userData = await ensureUserProfile(user);
+  const redirectUser = useCallback(async (user, { createProfile = false, message = true } = {}) => {
+    if (redirectInProgress.current) return;
+    redirectInProgress.current = true;
 
-    if (userData.role === 'admin') {
-      toast.success('Welcome to MAISON Admin Dashboard!');
-      navigate('/admin-dashboard', { replace: true });
-      return;
+    try {
+      if (createProfile) await ensureUserProfile(user);
+
+      const profile = await getUserProfile(user);
+      const role = profile?.role || '';
+
+      if (
+        role === 'deliveryPartner' &&
+        ['pending', 'rejected', 'deactivated'].includes(profile.approvalStatus)
+      ) {
+        const error = new Error('Delivery partner approval is required.');
+        error.code = profile.approvalStatus === 'rejected'
+          ? 'auth/delivery-partner-rejected'
+          : profile.approvalStatus === 'deactivated'
+            ? 'auth/delivery-partner-deactivated'
+            : 'auth/delivery-partner-pending';
+        throw error;
+      }
+
+      const destination = getRoleDestination(role, customerDestination);
+
+      if (message) {
+        toast.success(
+          role === 'admin'
+            ? 'Welcome to MAISON Admin Dashboard!'
+            : role === 'deliveryPartner'
+              ? 'Welcome to the MAISON Delivery Dashboard!'
+              : 'Welcome to MAISON!'
+        );
+      }
+
+      navigate(destination, { replace: true });
+    } catch (error) {
+      redirectInProgress.current = false;
+      await signOut(auth);
+      throw error;
     }
+  }, [customerDestination, ensureUserProfile, navigate]);
 
-    if (userData.role === 'customer') {
-      toast.success('Welcome to MAISON!');
-      navigate(customerDestination, { replace: true });
-      return;
-    }
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active || !user || loading || redirectInProgress.current) return;
 
-    await signOut(auth);
-    toast.error('Invalid account role.');
-  };
+      try {
+        await redirectUser(user, { message: false });
+      } catch (error) {
+        if (active && error.code !== 'auth/missing-profile') {
+          console.error('Restored session role verification error:', error);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [loading, redirectUser]);
 
   // GOOGLE SIGN-IN
   const handleGoogleSignIn = async () => {
@@ -237,7 +246,7 @@ function Login() {
 
       const result = await signInWithPopup(auth, provider);
 
-      await redirectUser(result.user);
+      await redirectUser(result.user, { createProfile: true });
 
     } catch (error) {
       console.error('Google authentication error:', error);
@@ -259,6 +268,16 @@ function Login() {
           'Unable to verify your account role. Please try again.',
         'auth/role-lookup-failed':
           'Unable to verify your account role. Please try again.',
+        'auth/missing-profile':
+          'Your account profile could not be found. Please contact MAISON support.',
+        'auth/invalid-role':
+          'Your account is not authorized for MAISON. Please contact support.',
+        'auth/delivery-partner-pending':
+          'Your registration is awaiting admin approval.',
+        'auth/delivery-partner-rejected':
+          'Your registration has been rejected. Please contact the administrator.',
+        'auth/delivery-partner-deactivated':
+          'Your delivery partner access has been deactivated. Please contact the administrator.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };
@@ -311,7 +330,7 @@ function Login() {
 
         toast.success('Account created successfully!');
 
-        navigate(customerDestination, { replace: true });
+        await redirectUser(user);
         return;
       }
 
@@ -351,6 +370,16 @@ function Login() {
           'Unable to verify your account role. Please try again.',
         'auth/role-lookup-failed':
           'Unable to verify your account role. Please try again.',
+        'auth/missing-profile':
+          'Your account profile could not be found. Please contact MAISON support.',
+        'auth/invalid-role':
+          'Your account is not authorized for MAISON. Please contact support.',
+        'auth/delivery-partner-pending':
+          'Your registration is awaiting admin approval.',
+        'auth/delivery-partner-rejected':
+          'Your registration has been rejected. Please contact the administrator.',
+        'auth/delivery-partner-deactivated':
+          'Your delivery partner access has been deactivated. Please contact the administrator.',
         'permission-denied':
           'Unable to save your customer profile. Please check Firebase permissions.',
       };
@@ -547,6 +576,15 @@ function Login() {
                 CONTINUE WITH GOOGLE
               </button>
             </>
+          )}
+
+          {mode === 'login' && (
+            <div className="login-switch delivery-registration-link">
+              <span>Want to deliver with MAISON?</span>
+              <Link to="/delivery-partner-register">
+                Register as a Delivery Partner
+              </Link>
+            </div>
           )}
 
           <div className="login-switch">

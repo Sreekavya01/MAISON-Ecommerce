@@ -9,11 +9,10 @@ import {
   Outlet,
 } from 'react-router-dom';
 
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 
 import {
   doc,
-  getDoc,
   getDocs,
   collection,
   deleteDoc,
@@ -25,6 +24,7 @@ import {
 
 import { auth, db } from './firebase';
 import { recordProductActivity } from './utils/productActivity';
+import { getUserProfile } from './utils/userRoles';
 
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -47,6 +47,8 @@ import Blog from './pages/Blog';
 import BlogArticle from './pages/BlogArticle';
 import Contact from './pages/Contact';
 import Login from './pages/Login';
+import DeliveryPartnerRegistration from './pages/DeliveryPartnerRegistration';
+import DeliveryDashboard from './pages/DeliveryDashboard';
 import MyAddresses from './pages/MyAddresses';
 import HelpCentre from './pages/HelpCentre';
 import Quotations from './pages/Quotations';
@@ -116,48 +118,8 @@ function AdminRoute() {
       }
 
       try {
-        // Get the real Firebase project ID.
-        const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
-
-        if (!projectId) {
-          throw new Error('Firebase project ID is missing.');
-        }
-
-        // Get the authenticated user's Firebase ID token.
-        const idToken = await user.getIdToken();
-
-        // Read only this authenticated user's production profile.
-        const profileUrl =
-          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-            projectId
-          )}/databases/(default)/documents/users/${encodeURIComponent(
-            user.uid
-          )}`;
-
-        const response = await fetch(profileUrl, {
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-          },
-        });
-
-        // No profile means the user is not an administrator.
-        if (response.status === 404) {
-          if (active) setStatus('unauthorized');
-          return;
-        }
-
-        // Permission and server errors should not silently redirect
-        // the user to the customer dashboard.
-        if (!response.ok) {
-          throw new Error(
-            `Admin verification failed with status ${response.status}.`
-          );
-        }
-
-        const userDocument = await response.json();
-
-        const role =
-          userDocument.fields?.role?.stringValue || '';
+        const profile = await getUserProfile(user);
+        const role = profile?.role;
 
         if (!active) return;
 
@@ -208,6 +170,67 @@ function AdminRoute() {
   return <Outlet />;
 }
 
+function DeliveryPartnerRoute() {
+  const [status, setStatus] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        if (active) setStatus('unauthenticated');
+        return;
+      }
+
+      try {
+        const profile = await getUserProfile(user);
+        const role = profile?.role;
+
+        if (!active) return;
+
+        if (
+          role === 'deliveryPartner' &&
+          !['pending', 'rejected', 'deactivated'].includes(
+            profile?.approvalStatus
+          )
+        ) {
+          setStatus('authorized');
+          return;
+        }
+
+        await signOut(auth);
+        if (active) setStatus('unauthorized');
+      } catch (error) {
+        console.error('Delivery partner verification error:', error);
+        if (active) setStatus('error');
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  if (status === 'checking') {
+    return <div className="admin-loading">Verifying delivery partner access...</div>;
+  }
+
+  if (status === 'unauthenticated' || status === 'unauthorized') {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (status === 'error') {
+    return (
+      <div className="admin-loading">
+        Unable to verify delivery partner access. Please sign in again.
+      </div>
+    );
+  }
+
+  return <Outlet />;
+}
+
 
 // MAIN APP CONTENT
 
@@ -225,15 +248,19 @@ function AppContent({
   const location = useLocation();
 
   const isAdminPage = location.pathname.startsWith('/admin');
+  const isDeliveryPartnerPage =
+    location.pathname.startsWith('/delivery-dashboard');
 
   const footerHiddenPaths = [
     '/login',
+    '/delivery-dashboard',
     '/checkout',
     '/order-confirmation',
   ];
 
   const showFooter =
     !isAdminPage &&
+    !isDeliveryPartnerPage &&
     !footerHiddenPaths.some(
       (path) =>
         location.pathname === path ||
@@ -243,7 +270,7 @@ function AppContent({
   return (
     <div className="app">
 
-      {!isAdminPage && (
+      {!isAdminPage && !isDeliveryPartnerPage && (
         <Navbar
           cartCount={cart.length}
           wishlistCount={wishlist.length}
@@ -389,6 +416,16 @@ function AppContent({
         {/* COMMON LOGIN */}
 
         <Route path="/login" element={<Login />} />
+        <Route
+          path="/delivery-partner-register"
+          element={<DeliveryPartnerRegistration />}
+        />
+        <Route element={<DeliveryPartnerRoute />}>
+          <Route
+            path="/delivery-dashboard"
+            element={<DeliveryDashboard />}
+          />
+        </Route>
 
         <Route path="/my-addresses" element={<MyAddresses />} />
 
@@ -522,7 +559,7 @@ function AppContent({
 
       {showFooter && <Footer />}
 
-      {!isAdminPage && <StyleMateChat />}
+      {!isAdminPage && !isDeliveryPartnerPage && <StyleMateChat />}
 
     </div>
   );

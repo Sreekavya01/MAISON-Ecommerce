@@ -255,6 +255,28 @@
   margin-left: 5px;
 }
 
+.delivery-registration-link {
+  margin-top: 21px;
+  padding-top: 18px;
+  border-top: 1px solid #eee9e0;
+}
+
+.delivery-registration-link span {
+  display: block;
+  margin-bottom: 7px;
+}
+
+.delivery-registration-link a {
+  color: #a17d43;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.delivery-registration-link a:hover {
+  color: #172b4d;
+  text-decoration: underline;
+}
+
 /* RESPONSIVE DESIGN */
 
 @media (max-width: 600px) {

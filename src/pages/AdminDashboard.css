@@ -570,7 +570,7 @@
 .admin-orders-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 700px;
+  min-width: 1250px;
 }
 
 .admin-orders-table th {
@@ -734,6 +734,456 @@
   font-size: 10px;
   text-align: center;
   padding-top: 14px;
+}
+
+.admin-delivery-approvals {
+  margin-top: 24px;
+  scroll-margin-top: 24px;
+}
+
+.admin-approval-count {
+  color: #a17d43;
+  font-size: 11px;
+}
+
+.admin-delivery-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.admin-delivery-summary-card {
+  padding: 16px;
+  border: 1px solid #eee9e0;
+  background: #fcfbf8;
+}
+
+.admin-delivery-summary-card span {
+  display: block;
+  color: #7b8491;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-transform: uppercase;
+  letter-spacing: .7px;
+}
+
+.admin-delivery-summary-card strong {
+  display: block;
+  margin-top: 8px;
+  color: #172b4d;
+  font-family: 'Playfair Display', serif;
+  font-size: 25px;
+}
+
+.admin-delivery-partner-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  margin-bottom: 18px;
+}
+
+.admin-delivery-search {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  max-width: 390px;
+  min-height: 35px;
+  gap: 9px;
+  padding: 0 11px;
+  border: 1px solid #e5e0d6;
+  border-radius: 4px;
+  color: #9a9fa7;
+  background: #fff;
+}
+
+.admin-delivery-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  color: #374151;
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+}
+
+.admin-delivery-partner-toolbar select {
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid #e5e0d6;
+  border-radius: 4px;
+  background: #fff;
+  color: #4d5869;
+  font-size: 10px;
+}
+
+.admin-delivery-table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.admin-delivery-table {
+  width: 100%;
+  min-width: 1100px;
+  border-collapse: collapse;
+}
+
+.admin-delivery-table th {
+  padding: 13px 11px;
+  background: #f8f7f4;
+  color: #7b8491;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: .9px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.admin-delivery-table td {
+  padding: 15px 11px;
+  border-bottom: 1px solid #eef0f2;
+  color: #526581;
+  font-size: 10px;
+  vertical-align: middle;
+}
+
+.admin-delivery-table td:first-child {
+  color: #172b4d;
+  font-weight: 700;
+}
+
+.admin-delivery-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 260px;
+}
+
+.admin-delivery-table-actions button {
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+
+.admin-delivery-details-button {
+  border: 1px solid #d9c49a;
+  background: #fffaf0;
+  color: #8c6a31;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.admin-delivery-approval-list {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-delivery-approval-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
+  padding: 18px;
+  border: 1px solid #eee9e0;
+  background: #fcfbf8;
+}
+
+.admin-delivery-approval-details {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.admin-delivery-approval-details > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.admin-delivery-approval-details span {
+  color: #9a9fa7;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.admin-delivery-approval-details strong {
+  color: #374151;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.admin-delivery-approval-details > div:first-child strong {
+  color: #172b4d;
+  font-size: 13px;
+}
+
+.admin-delivery-approval-details > div:first-child span {
+  color: #7b8491;
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.admin-partner-status {
+  text-transform: capitalize;
+}
+
+.admin-partner-status-pending {
+  color: #a17d43 !important;
+}
+
+.admin-partner-status-approved {
+  color: #2f8158 !important;
+}
+
+.admin-partner-status-rejected,
+.admin-partner-status-deactivated {
+  color: #b34d48 !important;
+}
+
+.admin-delivery-approval-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-delivery-approval-actions button {
+  min-width: 78px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.admin-delivery-approval-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.admin-approval-reject {
+  border-color: #e6c7c5 !important;
+  background: #fff5f4;
+  color: #b34d48;
+}
+
+.admin-approval-approve {
+  background: #172b4d;
+  color: #fff;
+}
+
+.admin-delivery-modal-backdrop {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(23, 43, 77, .48);
+}
+
+.admin-delivery-modal {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 22px 24px 24px;
+  border: 1px solid rgba(177, 139, 75, .18);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(23, 43, 77, .22);
+}
+
+.admin-delivery-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #ece7dc;
+}
+
+.admin-delivery-modal-heading {
+  min-width: 0;
+}
+
+.admin-delivery-modal-heading > span:first-child {
+  color: #b18b4b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.admin-delivery-modal-header h2 {
+  margin: 5px 0 9px;
+  color: #172b4d;
+  font-family: 'Playfair Display', serif;
+  font-size: 26px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.admin-delivery-profile-status {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10px !important;
+  font-weight: 700;
+  letter-spacing: .7px;
+  text-transform: uppercase;
+}
+
+.admin-delivery-profile-status-approved {
+  background: #edf7f1;
+  color: #2f8158;
+}
+
+.admin-delivery-profile-status-pending {
+  background: #fff8e8;
+  color: #926a2c;
+}
+
+.admin-delivery-profile-status-rejected,
+.admin-delivery-profile-status-deactivated {
+  background: #fff1f0;
+  color: #b34d48;
+}
+
+.admin-delivery-modal-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #ded8cc;
+  border-radius: 50%;
+  background: #fff;
+  color: #172b4d;
+  cursor: pointer;
+}
+
+.admin-delivery-modal-close:hover {
+  background: #f8f7f4;
+  border-color: #b18b4b;
+}
+
+.admin-delivery-detail-content {
+  display: grid;
+  gap: 0;
+}
+
+.admin-delivery-detail-group {
+  padding: 15px 0 17px;
+  border-bottom: 1px solid #ece7dc;
+}
+
+.admin-delivery-detail-group:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.admin-delivery-detail-group h3 {
+  margin: 0 0 10px;
+  color: #172b4d;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .35px;
+}
+
+.admin-delivery-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 22px;
+}
+
+.admin-delivery-detail-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.admin-delivery-detail-field span {
+  color: #737d8c;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .9px;
+  text-transform: uppercase;
+}
+
+.admin-delivery-detail-field strong {
+  color: #374151;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .admin-delivery-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .admin-delivery-approval-card {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-delivery-approval-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-delivery-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-delivery-partner-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+
+  .admin-delivery-search {
+    max-width: none;
+  }
+
+  .admin-delivery-approval-details {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-delivery-approval-actions {
+    width: 100%;
+  }
+
+  .admin-delivery-approval-actions button {
+    flex: 1;
+  }
+
+  .admin-delivery-modal-backdrop {
+    align-items: center;
+    padding: 12px;
+  }
+
+  .admin-delivery-modal {
+    max-height: calc(100vh - 24px);
+    padding: 18px;
+  }
+
+  .admin-delivery-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-delivery-modal-header h2 {
+    font-size: 23px;
+  }
 }
 
 .admin-dashboard-state {

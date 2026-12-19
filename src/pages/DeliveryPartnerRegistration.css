@@ -1,0 +1,230 @@
+.delivery-registration-page {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 38px 20px;
+  background: #f8f7f4;
+  color: #252a32;
+}
+
+.delivery-registration-card {
+  width: min(100%, 780px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 38px clamp(24px, 5vw, 54px);
+  background: #fff;
+  border: 1px solid #eae6de;
+  box-shadow: 0 14px 42px rgba(23, 43, 77, .07);
+}
+
+.delivery-registration-brand {
+  display: block;
+  color: #172b4d;
+  font-family: 'Playfair Display', serif;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 5px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.delivery-registration-heading {
+  margin: 30px 0 28px;
+  text-align: center;
+}
+
+.delivery-registration-heading span,
+.delivery-registration-field span,
+.delivery-registration-form legend {
+  color: #9a8050;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.delivery-registration-heading h1 {
+  margin: 8px 0 9px;
+  color: #172b4d;
+  font-family: 'Playfair Display', serif;
+  font-size: clamp(28px, 4vw, 38px);
+  font-weight: 500;
+}
+
+.delivery-registration-heading p,
+.delivery-registration-footer,
+.delivery-registration-success p {
+  margin: 0;
+  color: #7b8491;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.delivery-registration-form {
+  display: grid;
+  gap: 23px;
+}
+
+.delivery-registration-form fieldset {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.delivery-registration-form legend {
+  width: 100%;
+  padding-bottom: 9px;
+  border-bottom: 1px solid #eee9e0;
+}
+
+.delivery-registration-grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.delivery-registration-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.delivery-registration-field > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #4d5869;
+  font-size: 10px;
+  letter-spacing: .65px;
+}
+
+.delivery-registration-field input,
+.delivery-registration-field select {
+  width: 100%;
+  height: 46px;
+  box-sizing: border-box;
+  padding: 0 13px;
+  border: 1px solid #dedcd6;
+  border-radius: 4px;
+  outline: none;
+  background: #fff;
+  color: #252a32;
+  font: inherit;
+  font-size: 12px;
+}
+
+.delivery-registration-field input:focus,
+.delivery-registration-field select:focus {
+  border-color: #c6a15b;
+  box-shadow: 0 0 0 3px rgba(198, 161, 91, .1);
+}
+
+.delivery-registration-wide {
+  grid-column: 1 / -1;
+}
+
+.delivery-registration-password {
+  position: relative;
+}
+
+.delivery-registration-password input {
+  padding-right: 43px;
+}
+
+.delivery-registration-password button {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: #7b8491;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.delivery-registration-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 50px;
+  margin-top: 4px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 4px;
+  background: #172b4d;
+  color: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-decoration: none;
+}
+
+.delivery-registration-button:hover {
+  background: #c6a15b;
+  color: #172b4d;
+}
+
+.delivery-registration-button:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.delivery-registration-footer {
+  margin-top: 23px;
+  text-align: center;
+}
+
+.delivery-registration-footer a {
+  color: #a17d43;
+  font-weight: 700;
+}
+
+.delivery-registration-success {
+  max-width: 520px;
+  text-align: center;
+}
+
+.delivery-registration-success > svg {
+  margin: 35px auto 10px;
+  color: #2f8158;
+}
+
+.delivery-registration-success h1 {
+  margin: 0 0 10px;
+  color: #172b4d;
+  font-family: 'Playfair Display', serif;
+  font-size: 31px;
+  font-weight: 500;
+}
+
+.delivery-registration-success .delivery-registration-button {
+  margin-top: 25px;
+}
+
+@media (max-width: 600px) {
+  .delivery-registration-page {
+    padding: 20px 13px;
+  }
+
+  .delivery-registration-card {
+    padding: 30px 20px;
+  }
+
+  .delivery-registration-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .delivery-registration-wide {
+    grid-column: auto;
+  }
+}

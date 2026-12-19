@@ -1499,6 +1499,145 @@ service cloud.firestore {
         && (
           !changedFields.hasAny(paymentFields)
           || canAdminCollectCodPayment()
+        )
+        && (
+          request.resource.data.orderStatus != 'Delivered'
+          || (
+            !(request.resource.data.get('paymentMethod', '')
+              in ['Cash on Delivery', 'cod'])
+            && !(resource.data.get('paymentMethod', '')
+              in ['Cash on Delivery', 'cod'])
+          )
+          || request.resource.data.get('paymentStatus', '') == 'Paid'
+        );
+    }
+
+    function isDeliveryPartner() {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role == 'deliveryPartner';
+    }
+
+    function isAssignedDeliveryPartner() {
+      return isDeliveryPartner()
+        && resource.data.get('assignedDeliveryPartnerId', '') == request.auth.uid;
+    }
+
+    // Delivery partners may read only orders assigned to their own UID.
+    // Keep this read predicate separate from the delivery-status write guard.
+    function canDeliveryPartnerReadAssignedOrder() {
+      return isDeliveryPartner()
+        && resource.data.get('assignedDeliveryPartnerId', '') == request.auth.uid;
+    }
+
+    function canDeliveryPartnerCollectCodPayment() {
+      let changedFields = request.resource.data.diff(resource.data).affectedKeys();
+
+      return isAssignedDeliveryPartner()
+        && resource.data.get('paymentMethod', '') in ['Cash on Delivery', 'cod']
+        && resource.data.get('orderStatus', '') == 'Out for Delivery'
+        && resource.data.get('paymentStatus', '') == 'Due on delivery'
+        && request.resource.data.paymentStatus == 'Paid'
+        && request.resource.data.paymentCollectedAmount is number
+        && resource.data.total is number
+        && request.resource.data.paymentCollectedAmount == resource.data.total
+        && request.resource.data.paymentCollectedAt == request.time
+        && request.resource.data.paymentCollectedBy == request.auth.uid
+        && request.resource.data.paymentCollectedByName is string
+        && request.resource.data.paymentCollectedByName.size() > 0
+        && request.resource.data.paymentConfirmationSource
+          == 'delivery_partner_cod_collection'
+        && request.resource.data.updatedAt == request.time
+        && changedFields.hasOnly([
+          'paymentStatus',
+          'paymentCollectedAmount',
+          'paymentCollectedAt',
+          'paymentCollectedBy',
+          'paymentCollectedByName',
+          'paymentConfirmationSource',
+          'updatedAt'
+        ]);
+    }
+
+    function isValidDeliveryStatusTransition(currentStatus, nextStatus) {
+      return (
+          currentStatus in [
+            'Assigned',
+            'Pending',
+            'Accepted',
+            'Picked Up',
+            'In Transit'
+          ]
+          && nextStatus in ['Out for Delivery', 'Failed']
+        )
+        || (
+          currentStatus == 'Out for Delivery'
+          && nextStatus in ['Delivered', 'Failed']
+        );
+    }
+
+    function canDeliveryPartnerUpdateOrder() {
+      let changedFields =
+        request.resource.data.diff(resource.data).affectedKeys();
+      let currentOrderStatus = resource.data.get('orderStatus', '');
+      let currentStatus = currentOrderStatus in [
+          'Assigned',
+          'Pending',
+          'Accepted',
+          'Picked Up',
+          'In Transit',
+          'Out for Delivery',
+          'Delivered',
+          'Failed'
+        ]
+        ? currentOrderStatus
+        : resource.data.get('deliveryStatus', 'Pending');
+      let nextStatus = request.resource.data.get('orderStatus', '');
+
+      return isAssignedDeliveryPartner()
+        && resource.data.get('orderStatus', '') != 'Cancelled'
+        && changedFields.hasOnly([
+          'orderStatus',
+          'deliveryStatus',
+          'deliveryAcceptedAt',
+          'deliveryUpdatedAt',
+          'deliveryFailureReason'
+        ])
+        && changedFields.hasAll([
+          'orderStatus',
+          'deliveryStatus',
+          'deliveryUpdatedAt'
+        ])
+        && request.resource.data.deliveryUpdatedAt == request.time
+        && request.resource.data.orderStatus == nextStatus
+        && request.resource.data.deliveryStatus == nextStatus
+        && isValidDeliveryStatusTransition(currentStatus, nextStatus)
+        && (
+          nextStatus != 'Delivered'
+          || !(resource.data.get('paymentMethod', '')
+            in ['Cash on Delivery', 'cod'])
+          || resource.data.get('paymentStatus', '') == 'Paid'
+        )
+        && (
+          (
+            nextStatus == 'Failed'
+            && changedFields.hasAll(['deliveryFailureReason'])
+            && request.resource.data.deliveryFailureReason is string
+            && request.resource.data.deliveryFailureReason.size() > 0
+            && request.resource.data.get('deliveryAcceptedAt', null)
+              == resource.data.get('deliveryAcceptedAt', null)
+          )
+          || (
+            nextStatus != 'Failed'
+            && request.resource.data.get('deliveryAcceptedAt', null)
+              == resource.data.get('deliveryAcceptedAt', null)
+            && request.resource.data.get('deliveryFailureReason', null)
+              == resource.data.get('deliveryFailureReason', null)
+          )
         );
     }
 
@@ -1508,8 +1647,53 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isOwner(userId)
-        && request.resource.data.role == 'customer'
-        && request.resource.data.email == request.auth.token.email;
+        && (
+          (
+            request.resource.data.role == 'customer'
+            && request.resource.data.email == request.auth.token.email
+          )
+          || (
+            request.resource.data.role == 'deliveryPartner'
+            && request.resource.data.approvalStatus == 'pending'
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.keys().hasOnly([
+              'name',
+              'email',
+              'phone',
+              'role',
+              'approvalStatus',
+              'vehicleType',
+              'vehicleNumber',
+              'drivingLicenceNumber',
+              'address',
+              'city',
+              'state',
+              'pincode',
+              'createdAt'
+            ])
+            && request.resource.data.name is string
+            && request.resource.data.name.size() > 0
+            && request.resource.data.phone is string
+            && request.resource.data.phone.size() > 0
+            && request.resource.data.vehicleType is string
+            && request.resource.data.vehicleType.size() > 0
+            && request.resource.data.vehicleNumber is string
+            && request.resource.data.vehicleNumber.size() > 0
+            && request.resource.data.drivingLicenceNumber is string
+            && request.resource.data.drivingLicenceNumber.size() > 0
+            && request.resource.data.address is string
+            && request.resource.data.address.size() > 0
+            && request.resource.data.city is string
+            && request.resource.data.city.size() > 0
+            && request.resource.data.state is string
+            && request.resource.data.state.size() > 0
+            && request.resource.data.pincode is string
+            && request.resource.data.pincode.size() == 6
+            // The client sends serverTimestamp(); validate the resolved value
+            // without requiring a brittle exact request-time comparison.
+            && request.resource.data.createdAt is timestamp
+          )
+        );
 
       allow update: if isAdmin()
         || (
@@ -1769,12 +1953,14 @@ service cloud.firestore {
     // CUSTOMER ORDERS
     match /orders/{orderId} {
       allow get: if isAdmin()
+        || canDeliveryPartnerReadAssignedOrder()
         || (
           isSignedIn()
           && resource.data.userId == request.auth.uid
         );
 
       allow list: if isAdmin()
+        || canDeliveryPartnerReadAssignedOrder()
         || (
           isSignedIn()
           && resource.data.userId == request.auth.uid
@@ -1784,9 +1970,18 @@ service cloud.firestore {
         && !exists(
           /databases/$(database)/documents/orders/$(orderId)
         )
-        && request.resource.data.userId == request.auth.uid;
+        && request.resource.data.userId == request.auth.uid
+        && !('assignedDeliveryPartnerId' in request.resource.data)
+        && !('assignedDeliveryPartnerName' in request.resource.data)
+        && !('deliveryAssignedAt' in request.resource.data)
+        && !('deliveryStatus' in request.resource.data)
+        && !('deliveryAcceptedAt' in request.resource.data)
+        && !('deliveryUpdatedAt' in request.resource.data)
+        && !('deliveryFailureReason' in request.resource.data);
 
       allow update: if canAdminUpdateOrder()
+        || canDeliveryPartnerCollectCodPayment()
+        || canDeliveryPartnerUpdateOrder()
         || canCompleteQuotationCheckout()
         || canCustomerCancelOrder()
         || canCustomerCancelOrderItem();

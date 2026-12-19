@@ -18,6 +18,8 @@ import {
   Database,
   WifiOff,
   Eye,
+  Search,
+  X,
 } from 'lucide-react';
 
 import {
@@ -32,13 +34,19 @@ import {
 
 import {
   collection,
+  doc,
   onSnapshot,
+  serverTimestamp,
+  updateDoc,
 } from 'firebase/firestore';
+import toast from 'react-hot-toast';
 
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import {
   getConfirmedOrderRevenue,
   getConfirmedOrderRevenueItems,
+  getOrderAmount,
+  isCodOrder,
   isConfirmedPaidOrder,
 } from '../utils/orderPayments';
 import './AdminDashboard.css';
@@ -156,6 +164,32 @@ const formatPrice = (amount) =>
 
 const formatOrderDate = (order) => {
   const date = getOrderDate(order);
+
+  if (!date) return 'Date unavailable';
+
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
+const formatOrderTimestamp = (value) => {
+  const date = toDate(value);
+
+  if (!date) return '—';
+
+  return date.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const formatPartnerDate = (partner) => {
+  const date = toDate(partner.createdAt);
 
   if (!date) return 'Date unavailable';
 
@@ -382,6 +416,10 @@ function AdminDashboard() {
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const [orderMenuOpen, setOrderMenuOpen] = useState(false);
+  const [partnerActionUid, setPartnerActionUid] = useState('');
+  const [partnerStatusFilter, setPartnerStatusFilter] = useState('All');
+  const [partnerSearch, setPartnerSearch] = useState('');
+  const [selectedPartner, setSelectedPartner] = useState(null);
   const [selectedYear, setSelectedYear] = useState(
     new Date().getFullYear()
   );
@@ -833,6 +871,94 @@ function AdminDashboard() {
       .slice(0, 5);
   }, [validSalesOrders]);
 
+  const deliveryPartners = customers.filter(
+    (customer) => customer.role === 'deliveryPartner'
+  );
+
+  const getDeliveryPartnerStatus = partner =>
+    normaliseStatus(partner.approvalStatus || 'approved');
+
+  const filteredDeliveryPartners = deliveryPartners.filter(partner =>
+    partnerStatusFilter === 'All' ||
+    getDeliveryPartnerStatus(partner) === partnerStatusFilter.toLowerCase()
+  );
+
+  const deliveryPartnerCounts = useMemo(() => {
+    const counts = {
+      total: deliveryPartners.length,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+      deactivated: 0,
+    };
+
+    deliveryPartners.forEach(partner => {
+      const status = getDeliveryPartnerStatus(partner);
+
+      if (Object.hasOwn(counts, status)) counts[status] += 1;
+    });
+
+    return counts;
+  }, [deliveryPartners]);
+
+  const visibleDeliveryPartners = useMemo(() => {
+    const search = partnerSearch.trim().toLowerCase();
+
+    return filteredDeliveryPartners.filter(partner => {
+      if (!search) return true;
+
+      return [partner.name, partner.email, partner.phone]
+        .filter(Boolean)
+        .some(value => String(value).toLowerCase().includes(search));
+    });
+  }, [filteredDeliveryPartners, partnerSearch]);
+
+  useEffect(() => {
+    if (!selectedPartner) return undefined;
+
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setSelectedPartner(null);
+    };
+
+    document.addEventListener('keydown', closeOnEscape);
+
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [selectedPartner]);
+
+  const handleDeliveryPartnerDecision = async (partner, approvalStatus) => {
+    if (partnerActionUid) return;
+
+    setPartnerActionUid(partner.id);
+
+    try {
+      await updateDoc(doc(db, 'users', partner.id), {
+        approvalStatus,
+        approvedAt: approvalStatus === 'approved' ? serverTimestamp() : null,
+        approvedBy: approvalStatus === 'approved'
+          ? auth.currentUser?.uid || null
+          : null,
+        statusChangedAt: serverTimestamp(),
+        statusChangedBy: auth.currentUser?.uid || null,
+        updatedAt: serverTimestamp(),
+      });
+
+      toast.success(
+        approvalStatus === 'approved'
+          ? getDeliveryPartnerStatus(partner) === 'deactivated'
+            ? 'Delivery partner reactivated.'
+            : 'Delivery partner approved.'
+          : approvalStatus === 'rejected'
+            ? 'Delivery partner registration rejected.'
+            : 'Delivery partner deactivated.'
+      );
+    } catch (approvalError) {
+      console.error('Delivery partner approval error:', approvalError);
+      toast.error('Unable to update delivery partner approval.');
+    } finally {
+      setPartnerActionUid('');
+    }
+  };
+
   if (error) {
     return (
       <main className="admin-main" id="overview">
@@ -1159,6 +1285,238 @@ function AdminDashboard() {
         </div>
       </section>
 
+      <section className="admin-panel admin-delivery-approvals" id="delivery-partners">
+        <div className="admin-panel-heading">
+          <div>
+            <span>DELIVERY OPERATIONS</span>
+            <h3>Delivery Partners</h3>
+          </div>
+        </div>
+
+        <div className="admin-delivery-summary-grid">
+          {[
+            ['total', 'Total Delivery Partners'],
+            ['pending', 'Pending Applications'],
+            ['approved', 'Approved Partners'],
+            ['rejected', 'Rejected Applications'],
+            ['deactivated', 'Deactivated Partners'],
+          ].map(([key, label]) => (
+            <div className="admin-delivery-summary-card" key={key}>
+              <span>{label}</span>
+              <strong>{numberFormatter.format(deliveryPartnerCounts[key])}</strong>
+            </div>
+          ))}
+        </div>
+
+        <div className="admin-delivery-partner-toolbar">
+          <label className="admin-delivery-search">
+            <Search size={16} aria-hidden="true" />
+            <span className="sr-only">Search delivery partners</span>
+            <input
+              type="search"
+              value={partnerSearch}
+              onChange={event => setPartnerSearch(event.target.value)}
+              placeholder="Search by name, email or phone"
+              aria-label="Search delivery partners by name, email or phone"
+            />
+          </label>
+          <select
+            aria-label="Filter delivery partners by status"
+            value={partnerStatusFilter}
+            onChange={event => setPartnerStatusFilter(event.target.value)}
+          >
+            <option value="All">All statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="Approved">Approved</option>
+            <option value="Rejected">Rejected</option>
+            <option value="Deactivated">Deactivated</option>
+          </select>
+        </div>
+
+        <div className="admin-delivery-table-wrapper">
+          <table className="admin-delivery-table">
+            <thead>
+              <tr>
+                <th>FULL NAME</th>
+                <th>EMAIL</th>
+                <th>PHONE</th>
+                <th>VEHICLE</th>
+                <th>VEHICLE NUMBER</th>
+                <th>REGISTERED</th>
+                <th>STATUS</th>
+                <th>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleDeliveryPartners.map(partner => {
+                const partnerStatus = getDeliveryPartnerStatus(partner);
+                const isSaving = partnerActionUid === partner.id;
+
+                return (
+                  <tr key={partner.id}>
+                    <td>{partner.name || 'Name unavailable'}</td>
+                    <td>{partner.email || 'Email unavailable'}</td>
+                    <td>{partner.phone || 'Phone unavailable'}</td>
+                    <td>{partner.vehicleType || 'Not provided'}</td>
+                    <td>{partner.vehicleNumber || 'Not provided'}</td>
+                    <td>{formatPartnerDate(partner)}</td>
+                    <td>
+                      <span className={`admin-partner-status admin-partner-status-${partnerStatus}`}>
+                        {partnerStatus}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="admin-delivery-table-actions">
+                        <button
+                          type="button"
+                          className="admin-delivery-details-button"
+                          onClick={() => setSelectedPartner(partner)}
+                        >
+                          View Details
+                        </button>
+                        {partnerStatus === 'pending' && (
+                          <>
+                            <button
+                              type="button"
+                              className="admin-approval-reject"
+                              disabled={isSaving}
+                              onClick={() => handleDeliveryPartnerDecision(partner, 'rejected')}
+                            >
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-approval-approve"
+                              disabled={isSaving}
+                              onClick={() => handleDeliveryPartnerDecision(partner, 'approved')}
+                            >
+                              {isSaving ? 'Saving...' : 'Approve'}
+                            </button>
+                          </>
+                        )}
+                        {partnerStatus === 'approved' && (
+                          <button
+                            type="button"
+                            className="admin-approval-reject"
+                            disabled={isSaving}
+                            onClick={() => handleDeliveryPartnerDecision(partner, 'deactivated')}
+                          >
+                            Deactivate
+                          </button>
+                        )}
+                        {partnerStatus === 'deactivated' && (
+                          <button
+                            type="button"
+                            className="admin-approval-approve"
+                            disabled={isSaving}
+                            onClick={() => handleDeliveryPartnerDecision(partner, 'approved')}
+                          >
+                            {isSaving ? 'Saving...' : 'Activate'}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {visibleDeliveryPartners.length === 0 && (
+                <tr>
+                  <td colSpan="8" className="admin-table-empty">
+                    {deliveryPartners.length === 0
+                      ? 'No delivery partners have registered yet.'
+                      : 'No delivery partners match your search or status filter.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {selectedPartner && (
+        <div
+          className="admin-delivery-modal-backdrop"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setSelectedPartner(null);
+          }}
+        >
+          <section
+            className="admin-delivery-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delivery-partner-details-title"
+          >
+            <div className="admin-delivery-modal-header">
+              <div className="admin-delivery-modal-heading">
+                <span>PARTNER PROFILE</span>
+                <h2 id="delivery-partner-details-title">
+                  {selectedPartner.name || 'Delivery partner details'}
+                </h2>
+                <span
+                  className={`admin-delivery-profile-status admin-delivery-profile-status-${getDeliveryPartnerStatus(selectedPartner)}`}
+                >
+                  {getDeliveryPartnerStatus(selectedPartner)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="admin-delivery-modal-close"
+                onClick={() => setSelectedPartner(null)}
+                aria-label="Close delivery partner details"
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <div className="admin-delivery-detail-content">
+              {[
+                {
+                  title: 'Personal Information',
+                  fields: [
+                    ['Full Name', selectedPartner.name],
+                    ['Email', selectedPartner.email],
+                    ['Phone Number', selectedPartner.phone],
+                    ['Registration Date', formatPartnerDate(selectedPartner)],
+                    ['Approval Status', getDeliveryPartnerStatus(selectedPartner)],
+                  ],
+                },
+                {
+                  title: 'Vehicle Information',
+                  fields: [
+                    ['Vehicle Type', selectedPartner.vehicleType],
+                    ['Vehicle Number', selectedPartner.vehicleNumber],
+                    ['Driving Licence Number', selectedPartner.drivingLicenceNumber],
+                  ],
+                },
+                {
+                  title: 'Address Information',
+                  fields: [
+                    ['Address', selectedPartner.address],
+                    ['City', selectedPartner.city],
+                    ['State', selectedPartner.state],
+                    ['Pincode', selectedPartner.pincode],
+                  ],
+                },
+              ].map(group => (
+                <section className="admin-delivery-detail-group" key={group.title}>
+                  <h3>{group.title}</h3>
+                  <div className="admin-delivery-detail-grid">
+                    {group.fields
+                      .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
+                      .map(([label, value]) => (
+                        <div className="admin-delivery-detail-field" key={label}>
+                          <span>{label}</span>
+                          <strong>{value}</strong>
+                        </div>
+                      ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
       <section
         className="admin-panel admin-recent-orders"
         id="orders"
@@ -1187,6 +1545,11 @@ function AdminDashboard() {
                 <th>PRODUCT</th>
                 <th>DATE</th>
                 <th>AMOUNT</th>
+                <th>PAYMENT METHOD</th>
+                <th>PAYMENT STATUS</th>
+                <th>COLLECTED AMOUNT</th>
+                <th>COLLECTED BY</th>
+                <th>COLLECTION DATE</th>
                 <th>STATUS</th>
               </tr>
             </thead>
@@ -1202,6 +1565,10 @@ function AdminDashboard() {
                 const orderId =
                   order.orderId || order.firestoreId;
                 const status = getOrderStatus(order);
+                const codOrder = isCodOrder(order);
+                const paymentStatus = order.paymentStatus || 'Not available';
+                const paymentCollected =
+                  codOrder && normaliseStatus(paymentStatus) === 'paid';
 
                 return (
                   <tr key={order.firestoreId || orderId}>
@@ -1224,7 +1591,36 @@ function AdminDashboard() {
                     <td>{formatOrderDate(order)}</td>
 
                     <td className="admin-order-amount">
-                      {formatPrice(order.total)}
+                      {formatPrice(getOrderAmount(order))}
+                    </td>
+
+                    <td>{order.paymentMethod || 'Not available'}</td>
+
+                    <td>
+                      <span className={
+                        'admin-order-badge ' +
+                        (paymentCollected ? 'status-delivered' : 'status-pending')
+                      }>
+                        {paymentStatus}
+                      </span>
+                    </td>
+
+                    <td className="admin-order-amount">
+                      {paymentCollected
+                        ? formatPrice(order.paymentCollectedAmount ?? getOrderAmount(order))
+                        : '—'}
+                    </td>
+
+                    <td>
+                      {paymentCollected
+                        ? order.paymentCollectedByName || order.paymentCollectedBy || 'Admin'
+                        : '—'}
+                    </td>
+
+                    <td>
+                      {paymentCollected
+                        ? formatOrderTimestamp(order.paymentCollectedAt)
+                        : '—'}
                     </td>
 
                     <td>

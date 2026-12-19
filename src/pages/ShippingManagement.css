@@ -405,6 +405,19 @@
   color: #80652D;
 }
 
+.shipping-status.accepted,
+.shipping-status.picked-up {
+  background: #E9EEF8;
+  border-color: #CBDCF1;
+  color: #456AAB;
+}
+
+.shipping-status.failed {
+  background: #FCE9E8;
+  border-color: #F3D0CE;
+  color: #C64C47;
+}
+
 .shipping-status.delayed {
   background: #FCE9E8;
   border-color: #F3D0CE;
@@ -596,6 +609,17 @@
   font-size: 13px;
   color: #252A32;
   line-height: 1.6;
+}
+
+.shipping-delivery-failure-reason {
+  grid-column: 1 / -1;
+  border-color: #f0d8d5 !important;
+  background: #fff8f7 !important;
+}
+
+.shipping-delivery-failure-reason strong {
+  color: #a94440 !important;
+  font-size: 12px !important;
 }
 
 /* ADDRESS */

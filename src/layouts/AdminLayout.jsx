@@ -208,6 +208,16 @@ function AdminLayout() {
           </NavLink>
 
           <NavLink
+            to="/admin-dashboard#delivery-partners"
+            className={({ isActive }) =>
+              `admin-nav-item ${isActive ? 'active' : ''}`
+            }
+          >
+            <Truck size={19} />
+            <span>Delivery Partners</span>
+          </NavLink>
+
+          <NavLink
             to="/admin-sales-reports"
             className={({ isActive }) =>
               `admin-nav-item ${isActive ? 'active' : ''}`
