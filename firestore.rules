@@ -1989,6 +1989,86 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Live delivery partner location is isolated from order status and payment fields.
+    match /deliveryLocations/{orderId} {
+      allow get: if isAdmin()
+        || (
+          isDeliveryPartner()
+          && exists(/databases/$(database)/documents/orders/$(orderId))
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.assignedDeliveryPartnerId
+            == request.auth.uid
+          && resource.data.get('partnerUid', '') == request.auth.uid
+          && resource.data.get('orderId', '') in [
+            orderId,
+            get(/databases/$(database)/documents/orders/$(orderId)).data.get('orderId', orderId)
+          ]
+        )
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/orders/$(orderId))
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.userId
+            == request.auth.uid
+          && resource.data.get('orderId', '') in [
+            orderId,
+            get(/databases/$(database)/documents/orders/$(orderId)).data.get('orderId', orderId)
+          ]
+        );
+
+      allow list: if false;
+
+      allow create: if isDeliveryPartner()
+        && exists(/databases/$(database)/documents/orders/$(orderId))
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.assignedDeliveryPartnerId
+          == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.orderStatus
+          == 'Out for Delivery'
+        && request.resource.data.keys().hasOnly([
+          'orderId', 'partnerUid', 'latitude', 'longitude', 'lastUpdated'
+        ])
+        && request.resource.data.orderId is string
+        && request.resource.data.orderId in [
+          orderId,
+          get(/databases/$(database)/documents/orders/$(orderId)).data.get('orderId', orderId)
+        ]
+        && request.resource.data.partnerUid is string
+        && request.resource.data.partnerUid == request.auth.uid
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.lastUpdated == request.time;
+
+      allow update: if isDeliveryPartner()
+        && exists(/databases/$(database)/documents/orders/$(orderId))
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.assignedDeliveryPartnerId
+          == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(orderId)).data.orderStatus
+          == 'Out for Delivery'
+        && request.resource.data.keys().hasOnly([
+          'orderId', 'partnerUid', 'latitude', 'longitude', 'lastUpdated'
+        ])
+        && request.resource.data.orderId is string
+        && request.resource.data.orderId == resource.data.get('orderId', '')
+        && request.resource.data.orderId in [
+          orderId,
+          get(/databases/$(database)/documents/orders/$(orderId)).data.get('orderId', orderId)
+        ]
+        && request.resource.data.partnerUid is string
+        && request.resource.data.partnerUid == resource.data.partnerUid
+        && request.resource.data.partnerUid == request.auth.uid
+        && request.resource.data.latitude is number
+        && request.resource.data.latitude >= -90
+        && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number
+        && request.resource.data.longitude >= -180
+        && request.resource.data.longitude <= 180
+        && request.resource.data.lastUpdated == request.time;
+
+      allow delete: if false;
+    }
+
     // VERIFIED CUSTOMER ORDER REVIEWS
     match /customerReviews/{reviewId} {
       allow get: if resource.data.status == 'published'

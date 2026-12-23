@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -23,6 +23,7 @@ import {
   onSnapshot,
   query,
   runTransaction,
+  setDoc,
   serverTimestamp,
   updateDoc,
   where,
@@ -223,7 +224,10 @@ function DeliveryOrderCard({
   order,
   onUpdateStatus,
   onRequestCodCollection,
+  onStartDelivery,
   updating,
+  trackingActive,
+  trackingMessage,
 }) {
   const deliveryStatus = getDeliveryStatus(order);
   const codOrder = isCodOrder(order);
@@ -349,6 +353,16 @@ function DeliveryOrderCard({
 
       {nextStatuses.length > 0 && (
         <footer className="delivery-order-actions">
+          {deliveryStatus === 'Out for Delivery' && (
+            <button
+              type="button"
+              className="delivery-action-button delivery-start-button"
+              disabled={updating || trackingActive}
+              onClick={() => onStartDelivery(order)}
+            >
+              {trackingActive ? 'Sharing Location' : 'Start Delivery'}
+            </button>
+          )}
           {nextStatuses.map(status => (
             <button
               type="button"
@@ -368,6 +382,11 @@ function DeliveryOrderCard({
                   : `Mark ${status}`}
             </button>
           ))}
+          {trackingMessage && (
+            <p className="delivery-location-message" role="status">
+              {trackingMessage}
+            </p>
+          )}
         </footer>
       )}
     </article>
@@ -386,6 +405,37 @@ function DeliveryDashboard() {
   const [failedOrder, setFailedOrder] = useState(null);
   const [failureReason, setFailureReason] = useState('');
   const [codOrder, setCodOrder] = useState(null);
+  const [activeTrackingOrderId, setActiveTrackingOrderId] = useState('');
+  const [trackingMessage, setTrackingMessage] = useState('');
+  const trackingRef = useRef({
+    orderId: '',
+    orderReference: '',
+    watchId: null,
+    intervalId: null,
+    latestPosition: null,
+    lastWriteAt: 0,
+    sessionId: 0,
+  });
+
+  const stopLocationTracking = () => {
+    const tracking = trackingRef.current;
+    if (tracking.watchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(tracking.watchId);
+    }
+    if (tracking.intervalId !== null) window.clearInterval(tracking.intervalId);
+    trackingRef.current = {
+      orderId: '',
+      orderReference: '',
+      watchId: null,
+      intervalId: null,
+      latestPosition: null,
+      lastWriteAt: 0,
+      sessionId: tracking.sessionId + 1,
+    };
+    setActiveTrackingOrderId('');
+  };
+
+  useEffect(() => () => stopLocationTracking(), []);
 
   useEffect(() => {
     const user = auth.currentUser;
@@ -412,6 +462,17 @@ function DeliveryDashboard() {
           });
 
         setOrders(assignedOrders);
+        const trackedOrder = assignedOrders.find(
+          order => order.firestoreId === trackingRef.current.orderId
+        );
+        if (
+          trackingRef.current.orderId
+          && (!trackedOrder
+            || trackedOrder.orderStatus === 'Cancelled'
+            || getDeliveryStatus(trackedOrder) !== 'Out for Delivery')
+        ) {
+          stopLocationTracking();
+        }
         setLoadError('');
         setLoading(false);
       },
@@ -425,6 +486,101 @@ function DeliveryDashboard() {
 
     return () => unsubscribe();
   }, []);
+
+  const writePartnerLocation = async (position, sessionId) => {
+    const tracking = trackingRef.current;
+    const user = auth.currentUser;
+    if (
+      !user
+      || !tracking.orderId
+      || !position
+      || tracking.sessionId !== sessionId
+    ) return;
+
+    const latitude = Number(position.coords.latitude);
+    const longitude = Number(position.coords.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+
+    try {
+      if (trackingRef.current.sessionId !== sessionId) return;
+      await setDoc(doc(db, 'deliveryLocations', tracking.orderId), {
+        orderId: tracking.orderReference || tracking.orderId,
+        partnerUid: user.uid,
+        latitude,
+        longitude,
+        lastUpdated: serverTimestamp(),
+      }, { merge: true });
+      if (trackingRef.current.sessionId !== sessionId) return;
+      tracking.lastWriteAt = Date.now();
+      setTrackingMessage('Location sharing is active.');
+    } catch (error) {
+      if (trackingRef.current.sessionId !== sessionId) return;
+      console.error('Delivery location update error:', error);
+      setTrackingMessage(
+        error.code === 'permission-denied'
+          ? 'Location sharing is not authorized for this delivery.'
+          : 'Location was found, but could not be saved. Check your connection.'
+      );
+    }
+  };
+
+  const handleStartDelivery = order => {
+    const user = auth.currentUser;
+    if (!user || order.assignedDeliveryPartnerId !== user.uid) {
+      toast.error('Only the assigned delivery partner can start this delivery.');
+      return;
+    }
+
+    if (order.orderStatus !== 'Out for Delivery' || order.orderStatus === 'Cancelled') {
+      toast.error('This order is not ready for delivery.');
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setTrackingMessage('GPS is not available in this browser.');
+      toast.error('Your browser does not support GPS location sharing.');
+      return;
+    }
+
+    stopLocationTracking();
+    const sessionId = trackingRef.current.sessionId;
+    trackingRef.current.orderId = order.firestoreId;
+    trackingRef.current.orderReference = order.orderId || order.firestoreId;
+    setActiveTrackingOrderId(order.firestoreId);
+    setTrackingMessage('Requesting GPS permission...');
+
+    const handlePosition = position => {
+      if (trackingRef.current.sessionId !== sessionId) return;
+      trackingRef.current.latestPosition = position;
+      if (Date.now() - trackingRef.current.lastWriteAt >= 30000) {
+        writePartnerLocation(position, sessionId);
+      }
+    };
+    const handlePositionError = error => {
+      if (trackingRef.current.sessionId !== sessionId) return;
+      if (error.code === 1) {
+        setTrackingMessage('Location permission was denied. Enable GPS permission and try again.');
+        toast.error('Location permission was denied.');
+        stopLocationTracking();
+      } else if (error.code === 2) {
+        setTrackingMessage('GPS is temporarily unavailable. We will keep trying.');
+      } else {
+        setTrackingMessage('GPS timed out. We will keep trying.');
+      }
+    };
+
+    trackingRef.current.watchId = navigator.geolocation.watchPosition(
+      handlePosition,
+      handlePositionError,
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+    );
+    trackingRef.current.intervalId = window.setInterval(() => {
+      const latestPosition = trackingRef.current.latestPosition;
+      if (latestPosition && Date.now() - trackingRef.current.lastWriteAt >= 30000) {
+        writePartnerLocation(latestPosition, sessionId);
+      }
+    }, 30000);
+  };
 
   const assignedOrders = orders.filter(
     order => order.orderStatus !== 'Cancelled'
@@ -480,6 +636,7 @@ function DeliveryDashboard() {
 
     try {
       await updateDoc(doc(db, 'orders', order.firestoreId), updates);
+      if (nextStatus === 'Delivered') stopLocationTracking();
       toast.success(
         nextStatus === 'Accepted'
           ? 'Delivery accepted.'
@@ -589,6 +746,7 @@ function DeliveryDashboard() {
         deliveryFailureReason: reason,
         deliveryUpdatedAt: serverTimestamp(),
       });
+      stopLocationTracking();
       toast.success('Delivery marked failed.');
       setFailedOrder(null);
       setFailureReason('');
@@ -771,7 +929,10 @@ function DeliveryDashboard() {
                     order={order}
                     onUpdateStatus={handleUpdateStatus}
                     onRequestCodCollection={setCodOrder}
+                    onStartDelivery={handleStartDelivery}
                     updating={updatingOrderId === order.firestoreId}
+                    trackingActive={activeTrackingOrderId === order.firestoreId}
+                    trackingMessage={activeTrackingOrderId === order.firestoreId ? trackingMessage : ''}
                   />
                 ))}
               </div>

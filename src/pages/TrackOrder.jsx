@@ -1,4 +1,14 @@
 import { useEffect, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import {
+  MapContainer,
+  Marker,
+  Popup,
+  TileLayer,
+  useMap,
+  ZoomControl,
+} from 'react-leaflet';
 import {
   ArrowRight,
   CheckCircle,
@@ -234,6 +244,85 @@ const getServiceTrackingConfig = (requestType) => {
 
 const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
 
+const getValidCoordinates = (candidate) => {
+  const latitude = Array.isArray(candidate)
+    ? candidate[0]
+    : candidate?.latitude ?? candidate?.lat;
+  const longitude = Array.isArray(candidate)
+    ? candidate[1]
+    : candidate?.longitude ?? candidate?.lng;
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+
+  if (
+    Number.isFinite(parsedLatitude) &&
+    Number.isFinite(parsedLongitude) &&
+    parsedLatitude >= -90 &&
+    parsedLatitude <= 90 &&
+    parsedLongitude >= -180 &&
+    parsedLongitude <= 180
+  ) {
+    return [parsedLatitude, parsedLongitude];
+  }
+
+  return null;
+};
+
+const getOrderDestinationCoordinates = (order) => {
+  const customer = order?.customer || {};
+  const candidates = [
+    customer.coordinates,
+    customer.location,
+    order?.coordinates,
+    order?.location,
+    order?.deliveryLocation,
+    { latitude: customer.latitude, longitude: customer.longitude },
+    { lat: customer.lat, lng: customer.lng },
+    { latitude: order?.latitude, longitude: order?.longitude },
+    { lat: order?.lat, lng: order?.lng },
+  ];
+
+  return candidates.map(getValidCoordinates).find(Boolean) || null;
+};
+
+const getOrderDeliveryAddress = (order) => {
+  const customer = order?.customer || {};
+  const rawAddress = customer.address || order?.deliveryAddress || '';
+
+  if (typeof rawAddress === 'string') return rawAddress.trim();
+  if (!rawAddress || typeof rawAddress !== 'object') return '';
+
+  return [
+    rawAddress.addressLine1,
+    rawAddress.addressLine2,
+    rawAddress.houseNumber || rawAddress.houseNo,
+    rawAddress.street,
+    rawAddress.area || rawAddress.locality,
+    rawAddress.city,
+    rawAddress.district || rawAddress.county,
+    rawAddress.state,
+    rawAddress.pincode || rawAddress.postalCode,
+  ]
+    .filter(value => typeof value === 'string' || typeof value === 'number')
+    .map(value => String(value).trim())
+    .filter(Boolean)
+    .join(', ');
+};
+
+const deliveryPartnerIcon = L.divIcon({
+  className: 'track-order-partner-marker',
+  html: '<span></span>',
+  iconSize: [28, 28],
+  iconAnchor: [14, 14],
+});
+
+const customerDestinationIcon = L.divIcon({
+  className: 'track-order-destination-marker',
+  html: '<span></span>',
+  iconSize: [24, 24],
+  iconAnchor: [12, 12],
+});
+
 const normalizePhoneNumber = (value) =>
   String(value || '').replace(/\D/g, '').slice(-10);
 
@@ -359,6 +448,59 @@ function TrackingTimeline({
   );
 }
 
+function LiveTrackingViewport({ partnerCoordinates, destinationCoordinates }) {
+  const map = useMap();
+
+  useEffect(() => {
+    const points = [partnerCoordinates, destinationCoordinates].filter(Boolean);
+    if (points.length > 1) {
+      map.fitBounds(points, { padding: [40, 40], maxZoom: 15 });
+    } else if (points.length === 1) {
+      map.setView(points[0], 15);
+    }
+  }, [destinationCoordinates, map, partnerCoordinates]);
+
+  return null;
+}
+
+function LiveTrackingMap({ partnerCoordinates, destinationCoordinates }) {
+  const initialCenter = partnerCoordinates || destinationCoordinates;
+
+  if (!initialCenter) return null;
+
+  return (
+    <div className="track-order-live-map" aria-label="Live delivery tracking map">
+      <MapContainer
+        center={initialCenter}
+        zoom={13}
+        scrollWheelZoom
+        zoomControl={false}
+        className="track-order-map-container"
+      >
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+        <ZoomControl position="topright" />
+        <LiveTrackingViewport
+          partnerCoordinates={partnerCoordinates}
+          destinationCoordinates={destinationCoordinates}
+        />
+        {partnerCoordinates && (
+          <Marker position={partnerCoordinates} icon={deliveryPartnerIcon}>
+            <Popup>Delivery partner&apos;s current location</Popup>
+          </Marker>
+        )}
+        {destinationCoordinates && (
+          <Marker position={destinationCoordinates} icon={customerDestinationIcon}>
+            <Popup>Your delivery destination</Popup>
+          </Marker>
+        )}
+      </MapContainer>
+    </div>
+  );
+}
+
 function TrackOrder() {
   const location = useLocation();
   const linkedOrderId = String(
@@ -375,6 +517,15 @@ function TrackOrder() {
   const [orderId, setOrderId] = useState(linkedOrderId);
   const [phone, setPhone] = useState(linkedPhone);
   const [order, setOrder] = useState(null);
+  const [deliveryLocation, setDeliveryLocation] = useState(null);
+  const [locationSubscriptionStatus, setLocationSubscriptionStatus] = useState('idle');
+  const [locationSubscriptionOrderId, setLocationSubscriptionOrderId] = useState('');
+  const [destinationGeocode, setDestinationGeocode] = useState({
+    address: '',
+    coordinates: null,
+    status: 'idle',
+  });
+  const [currentTime, setCurrentTime] = useState(Date.now);
   const [serviceRequests, setServiceRequests] = useState([]);
   const [searched, setSearched] = useState(canAutoTrackLinkedOrder);
   const [searching, setSearching] = useState(canAutoTrackLinkedOrder);
@@ -398,6 +549,7 @@ function TrackOrder() {
       (snapshot) => {
         if (!snapshot.exists()) {
           setOrder(null);
+          setDeliveryLocation(null);
           setSearching(false);
           return;
         }
@@ -412,6 +564,7 @@ function TrackOrder() {
           orderData.userId !== trackingSearch.userId
         ) {
           setOrder(null);
+          setDeliveryLocation(null);
           setSearching(false);
           return;
         }
@@ -430,6 +583,80 @@ function TrackOrder() {
       }
     );
   }, [trackingSearch]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setCurrentTime(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!order || !trackingSearch) {
+      return undefined;
+    }
+
+    return onSnapshot(
+      doc(db, 'deliveryLocations', order.firestoreId),
+      snapshot => {
+        setLocationSubscriptionOrderId(order.firestoreId);
+        setLocationSubscriptionStatus('ready');
+        setDeliveryLocation(snapshot.exists() ? snapshot.data() : null);
+      },
+      error => {
+        console.error('Delivery location tracking error:', error);
+        setLocationSubscriptionOrderId(order.firestoreId);
+        setLocationSubscriptionStatus('error');
+        setDeliveryLocation(null);
+      }
+    );
+  }, [order, trackingSearch]);
+
+  const deliveryAddress = getOrderDeliveryAddress(order);
+  const savedDestinationCoordinates = getOrderDestinationCoordinates(order);
+  const destinationCoordinates = savedDestinationCoordinates
+    || (destinationGeocode.address === deliveryAddress
+      ? destinationGeocode.coordinates
+      : null);
+
+  useEffect(() => {
+    if (!order || savedDestinationCoordinates || !deliveryAddress) return undefined;
+
+    const controller = new AbortController();
+    const addressToGeocode = deliveryAddress;
+
+    fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(addressToGeocode)}`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }
+    )
+      .then(response => {
+        if (!response.ok) throw new Error(`Geocoding request failed (${response.status})`);
+        return response.json();
+      })
+      .then(results => {
+        const coordinates = getValidCoordinates({
+          latitude: results[0]?.lat,
+          longitude: results[0]?.lon,
+        });
+        setDestinationGeocode({
+          address: addressToGeocode,
+          coordinates,
+          status: coordinates ? 'ready' : 'unavailable',
+        });
+      })
+      .catch(error => {
+        if (error.name === 'AbortError') return;
+        console.error('Delivery destination geocoding error:', error);
+        setDestinationGeocode({
+          address: addressToGeocode,
+          coordinates: null,
+          status: 'error',
+        });
+      });
+
+    return () => controller.abort();
+  }, [deliveryAddress, order, savedDestinationCoordinates]);
 
   useEffect(() => {
     if (!order || !trackingSearch) return undefined;
@@ -483,6 +710,35 @@ function TrackOrder() {
   const { activeItems, cancelledItems } = splitOrderItems(order || {});
   const orderPricing = getActiveOrderPricing(order || {});
   const codOrder = isCodOrder(order || {});
+  const partnerCoordinates = getValidCoordinates(deliveryLocation);
+  const locationUpdatedAt = getDate(deliveryLocation?.lastUpdated);
+  const locationAge = locationUpdatedAt
+    ? currentTime - locationUpdatedAt.getTime()
+    : null;
+  const locationIsStale = locationAge !== null && locationAge > 90000;
+  const hasInvalidLocationData = Boolean(deliveryLocation) && !partnerCoordinates;
+  const normalizedCurrentStatus = normalizeStatus(currentOrderStatus);
+  const trackingIsStopped = [
+    'delivered',
+    'failed',
+    'cancelled',
+  ].includes(normalizedCurrentStatus);
+  const locationSubscriptionPending =
+    locationSubscriptionOrderId !== order?.firestoreId
+    || locationSubscriptionStatus === 'idle';
+  const liveLocationStatus = trackingIsStopped
+      ? 'Tracking stopped'
+      : locationSubscriptionStatus === 'error'
+        ? 'Location unavailable'
+      : hasInvalidLocationData
+        ? 'Invalid location data'
+      : partnerCoordinates && !locationIsStale
+        ? 'Live tracking'
+        : partnerCoordinates
+          ? 'Location may be stale'
+          : locationSubscriptionPending
+            ? 'Connecting…'
+            : 'Waiting for location';
   const customerPaymentStatus = codOrder
     ? String(order?.paymentStatus || '').toLowerCase() === 'paid'
       ? 'Paid'
@@ -509,6 +765,7 @@ function TrackOrder() {
     }
 
     setOrder(null);
+    setDeliveryLocation(null);
     setServiceRequests([]);
     setSearched(true);
     setSearching(true);
@@ -752,6 +1009,66 @@ function TrackOrder() {
                       </div>
                     )}
                   </div>
+                )}
+
+                {(currentOrderStatus === 'Out for Delivery' || deliveryLocation) && (
+                  <section className="track-order-live-tracking" aria-label="Live delivery tracking">
+                    <div className="track-order-live-location" role="status">
+                      <span className={`track-order-live-dot ${
+                        liveLocationStatus === 'Live tracking' ? 'active' : ''
+                      }`} aria-hidden="true"></span>
+                      <MapPin size={18} />
+                      <div>
+                        <strong>{liveLocationStatus}</strong>
+                        <span>
+                          {locationUpdatedAt
+                            ? `Last update: ${formatTrackingDate(locationUpdatedAt)}`
+                            : 'Waiting for the delivery partner to share a location.'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {locationSubscriptionStatus === 'error' ? (
+                      <p className="track-order-map-message error">
+                        Live location could not be loaded. Please try again later.
+                      </p>
+                    ) : partnerCoordinates && locationIsStale ? (
+                      <p className="track-order-map-message warning">
+                        This is the last known location. The partner&apos;s GPS update may be delayed.
+                      </p>
+                    ) : null}
+
+                    {deliveryAddress && !destinationCoordinates && (
+                      <p className="track-order-map-message">
+                        {destinationGeocode.status === 'error' || destinationGeocode.status === 'unavailable'
+                          ? 'The delivery address could not be placed on the map.'
+                          : 'Finding the delivery destination on the map…'}
+                      </p>
+                    )}
+
+                    {hasInvalidLocationData ? (
+                      <p className="track-order-map-message error">
+                        The latest GPS data is invalid, so the partner marker cannot be shown.
+                      </p>
+                    ) : destinationCoordinates || partnerCoordinates ? (
+                      <LiveTrackingMap
+                        partnerCoordinates={partnerCoordinates}
+                        destinationCoordinates={destinationCoordinates}
+                      />
+                    ) : (
+                      <div className="track-order-map-message">
+                        {locationSubscriptionPending
+                          ? 'Connecting to live location updates…'
+                          : 'The delivery partner has not shared a GPS location yet.'}
+                      </div>
+                    )}
+
+                    {trackingIsStopped && (
+                      <p className="track-order-map-message stopped">
+                        GPS sharing stopped because this delivery is no longer active.
+                      </p>
+                    )}
+                  </section>
                 )}
 
                 {currentOrderStatus === 'Failed' && order.deliveryFailureReason && (

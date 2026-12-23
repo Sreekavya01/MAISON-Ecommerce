@@ -833,6 +833,136 @@
   flex-shrink: 0;
 }
 
+.track-order-live-location {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid #cbe6d5;
+  border-radius: 8px;
+  background: #f3faf5;
+  color: #287451;
+}
+
+.track-order-live-location > div {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+
+.track-order-live-location span {
+  color: #657568;
+  font-size: 11px;
+}
+
+.track-order-live-location a {
+  color: #287451;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.track-order-live-tracking {
+  margin: 0 0 24px;
+  border: 1px solid #eae6dd;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.track-order-live-tracking .track-order-live-location {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #dbeee0;
+}
+
+.track-order-live-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: #9a9fa7;
+}
+
+.track-order-live-dot.active {
+  background: #287451;
+  box-shadow: 0 0 0 4px rgba(40, 116, 81, 0.15);
+}
+
+.track-order-live-map {
+  width: 100%;
+  height: 360px;
+  background: #eef1ed;
+}
+
+.track-order-map-container {
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+.track-order-map-message {
+  margin: 0;
+  padding: 16px;
+  color: #657568;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.track-order-map-message.warning {
+  color: #8b671d;
+  background: #fffaf0;
+}
+
+.track-order-map-message.error {
+  color: #b64049;
+  background: #fff5f4;
+}
+
+.track-order-map-message.stopped {
+  border-top: 1px solid #f0ece4;
+  color: #657568;
+}
+
+.track-order-partner-marker,
+.track-order-destination-marker {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+}
+
+.track-order-partner-marker span {
+  width: 20px;
+  height: 20px;
+  border: 3px solid #fff;
+  border-radius: 50% 50% 50% 0;
+  background: #287451;
+  box-shadow: 0 2px 7px rgba(23, 43, 77, 0.35);
+  transform: rotate(-45deg);
+}
+
+.track-order-destination-marker span {
+  width: 16px;
+  height: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #c64c47;
+  box-shadow: 0 2px 7px rgba(23, 43, 77, 0.35);
+}
+
+@media (max-width: 600px) {
+  .track-order-live-map {
+    height: 300px;
+  }
+
+  .track-order-live-location {
+    align-items: flex-start;
+    padding: 13px;
+  }
+}
+
 .track-order-service-card .track-order-timeline-item:last-child {
   min-height: 55px;
 }
