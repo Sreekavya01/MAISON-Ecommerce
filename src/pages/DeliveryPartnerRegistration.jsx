@@ -119,6 +119,7 @@ function DeliveryPartnerRegistration() {
         phone: formData.phone.trim(),
         role: 'deliveryPartner',
         approvalStatus: 'pending',
+        availabilityStatus: 'available',
         vehicleType: formData.vehicleType,
         vehicleNumber: formData.vehicleNumber.trim().toUpperCase(),
         drivingLicenceNumber: formData.drivingLicenceNumber.trim().toUpperCase(),

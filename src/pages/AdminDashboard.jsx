@@ -35,7 +35,9 @@ import {
 import {
   collection,
   doc,
+  arrayUnion,
   onSnapshot,
+  runTransaction,
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
@@ -187,6 +189,8 @@ const formatOrderTimestamp = (value) => {
     minute: '2-digit',
   });
 };
+
+const formatNotificationTimestamp = formatOrderTimestamp;
 
 const formatPartnerDate = (partner) => {
   const date = toDate(partner.createdAt);
@@ -420,6 +424,16 @@ function AdminDashboard() {
   const [partnerStatusFilter, setPartnerStatusFilter] = useState('All');
   const [partnerSearch, setPartnerSearch] = useState('');
   const [selectedPartner, setSelectedPartner] = useState(null);
+  const [deliveryIssues, setDeliveryIssues] = useState([]);
+  const [deliveryIssuesLoading, setDeliveryIssuesLoading] = useState(true);
+  const [deliveryIssuesError, setDeliveryIssuesError] = useState('');
+  const [issueFilter, setIssueFilter] = useState('All');
+  const [selectedIssue, setSelectedIssue] = useState(null);
+  const [issueAction, setIssueAction] = useState('retry_delivery');
+  const [issueRemarks, setIssueRemarks] = useState('');
+  const [reassignPartnerUid, setReassignPartnerUid] = useState('');
+  const [issueActionRunning, setIssueActionRunning] = useState(false);
+  const [profileRequests, setProfileRequests] = useState([]);
   const [selectedYear, setSelectedYear] = useState(
     new Date().getFullYear()
   );
@@ -539,9 +553,31 @@ function AdminDashboard() {
       }
     );
 
+    const unsubscribeIssues = onSnapshot(
+      collection(db, 'deliveryIssues'),
+      { includeMetadataChanges: true },
+      snapshot => {
+        setDeliveryIssues(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+        setDeliveryIssuesLoading(false);
+        setDeliveryIssuesError('');
+      },
+      firebaseError => {
+        console.error('Delivery issues loading error:', firebaseError);
+        setDeliveryIssuesLoading(false);
+        setDeliveryIssuesError(firebaseError.code === 'permission-denied'
+          ? 'Your administrator account is not authorized to read delivery issues. Update the deployed Firestore rules.'
+          : 'Unable to load delivery issues. Check the connection and try again.');
+      }
+    );
+    const unsubscribeProfileRequests = onSnapshot(collection(db, 'profileUpdateRequests'), snapshot => {
+      setProfileRequests(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+    }, firebaseError => console.error('Profile requests loading error:', firebaseError));
+
     return () => {
       unsubscribeOrders();
       unsubscribeCustomers();
+      unsubscribeIssues();
+      unsubscribeProfileRequests();
     };
   }, [refreshKey]);
 
@@ -913,6 +949,14 @@ function AdminDashboard() {
     });
   }, [filteredDeliveryPartners, partnerSearch]);
 
+  const visibleDeliveryIssues = useMemo(() => {
+    if (issueFilter === 'All') return deliveryIssues;
+    return deliveryIssues.filter(issue => {
+      const status = issue.status === 'open' ? 'New' : issue.status || 'New';
+      return status === issueFilter;
+    });
+  }, [deliveryIssues, issueFilter]);
+
   useEffect(() => {
     if (!selectedPartner) return undefined;
 
@@ -957,6 +1001,93 @@ function AdminDashboard() {
     } finally {
       setPartnerActionUid('');
     }
+  };
+
+  const handleDeliveryIssueAction = async event => {
+    event.preventDefault();
+    if (!selectedIssue || issueActionRunning) return;
+    const remarks = issueRemarks.trim();
+    if (!remarks) {
+      toast.error('Add remarks explaining the decision.');
+      return;
+    }
+    if (issueAction === 'reassign_delivery_partner' && !reassignPartnerUid) {
+      toast.error('Select an available delivery partner.');
+      return;
+    }
+    if (!window.confirm('Apply this delivery issue action?')) return;
+
+    setIssueActionRunning(true);
+    try {
+      const issueRef = doc(db, 'deliveryIssues', selectedIssue.id);
+      const orderRef = doc(db, 'orders', selectedIssue.orderDocumentId);
+      const partner = deliveryPartners.find(item => item.id === reassignPartnerUid);
+      const publicMessages = {
+        retry_delivery: 'MAISON has arranged another delivery attempt.',
+        contact_customer: 'MAISON is reviewing your delivery details.',
+        reassign_delivery_partner: 'MAISON has arranged another delivery attempt.',
+        cancel_order: 'This order was cancelled because delivery could not be completed.',
+        return_order: 'This order is being returned to MAISON.',
+      };
+
+      await runTransaction(db, async transaction => {
+        const [issueSnapshot, orderSnapshot] = await Promise.all([
+          transaction.get(issueRef),
+          transaction.get(orderRef),
+        ]);
+        if (!issueSnapshot.exists() || !orderSnapshot.exists()) throw new Error('The issue or order no longer exists.');
+        const currentIssue = issueSnapshot.data();
+        const currentOrder = orderSnapshot.data();
+        if (['Resolved'].includes(currentIssue.status)) throw new Error('This issue has already been resolved.');
+        if (currentIssue.status === 'Action Required' && currentIssue.adminAction === issueAction) throw new Error('This action has already been recorded for this issue.');
+        const currentAttempt = Number(currentOrder.deliveryAttemptNumber || currentIssue.attemptNumber || 1);
+        const publicMessage = publicMessages[issueAction];
+        const orderUpdates = {
+          deliveryIssueStatus: issueAction === 'contact_customer' ? 'Action Required' : 'Resolved',
+          deliveryIssueAction: issueAction,
+          deliveryUpdatedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          trackingHistory: arrayUnion({
+            status: issueAction === 'retry_delivery' || issueAction === 'reassign_delivery_partner'
+              ? 'Delivery Retry Arranged'
+              : issueAction === 'cancel_order' ? 'Order Cancelled' : issueAction === 'return_order' ? 'Order Returned' : 'Delivery Review',
+            date: new Date().toLocaleString('en-IN'),
+            description: publicMessage,
+          }),
+        };
+        if (issueAction === 'retry_delivery') {
+          Object.assign(orderUpdates, {
+            orderStatus: 'Assigned', deliveryStatus: 'Assigned', deliveryAttemptNumber: currentAttempt + 1,
+            deliveryAcceptedAt: null, deliveryFailureReason: null,
+          });
+        } else if (issueAction === 'reassign_delivery_partner') {
+          Object.assign(orderUpdates, {
+            assignedDeliveryPartnerId: partner.id, assignedDeliveryPartnerName: partner.name,
+            deliveryAssignedAt: serverTimestamp(), orderStatus: 'Assigned', deliveryStatus: 'Assigned',
+            deliveryAttemptNumber: currentAttempt + 1, deliveryAcceptedAt: null, deliveryFailureReason: null,
+          });
+        } else if (issueAction === 'cancel_order') {
+          Object.assign(orderUpdates, { orderStatus: 'Cancelled', deliveryStatus: 'Cancelled' });
+        } else if (issueAction === 'return_order') {
+          Object.assign(orderUpdates, { orderStatus: 'Returned', deliveryStatus: 'Returned' });
+        }
+        transaction.update(orderRef, orderUpdates);
+        transaction.update(issueRef, {
+          status: issueAction === 'contact_customer' ? 'Action Required' : 'Resolved',
+          adminAction: issueAction,
+          adminRemarks: remarks,
+          adminInstructions: remarks,
+          actionedBy: auth.currentUser?.uid || null,
+          actionedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      toast.success('Delivery issue action applied.');
+      setSelectedIssue(null); setIssueRemarks(''); setReassignPartnerUid('');
+    } catch (error) {
+      console.error('Delivery issue action error:', error);
+      toast.error(error.message || 'Unable to apply this delivery issue action.');
+    } finally { setIssueActionRunning(false); }
   };
 
   if (error) {
@@ -1344,6 +1475,7 @@ function AdminDashboard() {
                 <th>VEHICLE NUMBER</th>
                 <th>REGISTERED</th>
                 <th>STATUS</th>
+                <th>AVAILABILITY</th>
                 <th>ACTIONS</th>
               </tr>
             </thead>
@@ -1365,6 +1497,7 @@ function AdminDashboard() {
                         {partnerStatus}
                       </span>
                     </td>
+                    <td><span className={`admin-partner-status admin-partner-status-${partner.availabilityStatus === 'unavailable' ? 'deactivated' : 'approved'}`}>{partner.availabilityStatus === 'unavailable' ? 'Unavailable' : 'Available'}</span></td>
                     <td>
                       <div className="admin-delivery-table-actions">
                         <button
@@ -1421,7 +1554,7 @@ function AdminDashboard() {
               })}
               {visibleDeliveryPartners.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="admin-table-empty">
+                  <td colSpan="9" className="admin-table-empty">
                     {deliveryPartners.length === 0
                       ? 'No delivery partners have registered yet.'
                       : 'No delivery partners match your search or status filter.'}
@@ -1431,6 +1564,34 @@ function AdminDashboard() {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section className="admin-panel admin-delivery-issues" id="delivery-issues">
+        <div className="admin-panel-heading">
+          <div><span>DELIVERY OPERATIONS</span><h3>Delivery Issue Management</h3><p className="admin-panel-subtitle">Review unsuccessful attempts and coordinate the next step.</p></div>
+          <select className="admin-issue-filter" value={issueFilter} onChange={event => setIssueFilter(event.target.value)} aria-label="Filter delivery issues">
+            {['All', 'New', 'Under Review', 'Action Required', 'Resolved'].map(status => <option key={status} value={status}>{status}</option>)}
+          </select>
+        </div>
+        {deliveryIssuesLoading ? <div className="admin-inline-empty">Loading delivery issues...</div> : deliveryIssuesError ? <div className="admin-inline-empty admin-dashboard-error" role="alert">{deliveryIssuesError}</div> : (
+          <div className="admin-table-wrapper"><table className="admin-orders-table admin-issue-table"><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>PARTNER</th><th>REASON</th><th>DESCRIPTION</th><th>REPORTED</th><th>STATUS</th><th></th></tr></thead><tbody>
+            {visibleDeliveryIssues.length ? [...visibleDeliveryIssues].sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)).map(issue => { const issueOrder = orders.find(order => order.firestoreId === issue.orderDocumentId); const issueStatus = issue.status === 'open' ? 'New' : issue.status || 'New'; return <tr key={issue.id}><td className="admin-order-id">{issue.orderId || issue.orderDocumentId}<small>Attempt {issue.attemptNumber || 1}</small></td><td>{issueOrder?.customer?.fullName || issueOrder?.customer?.name || 'Customer unavailable'}<small>{issueOrder?.customer?.phone || ''}</small></td><td>{issue.partnerName || deliveryPartners.find(partner => partner.id === issue.partnerId)?.name || issue.partnerId}</td><td>{issue.issueType || 'Other'}</td><td>{issue.description || '—'}</td><td>{formatNotificationTimestamp(issue.createdAt)}</td><td><span className={`admin-issue-status admin-issue-status-${issueStatus.toLowerCase().replaceAll(' ', '-')}`}>{issueStatus}</span></td><td><button type="button" className="admin-delivery-details-button" onClick={() => { setSelectedIssue(issue); setIssueAction('retry_delivery'); setIssueRemarks(''); setReassignPartnerUid(''); }}>Open</button></td></tr>; }) : <tr><td colSpan="8" className="admin-table-empty">{issueFilter === 'All' ? 'No delivery issues have been reported.' : `No ${issueFilter.toLowerCase()} delivery issues.`}</td></tr>}
+          </tbody></table></div>
+        )}
+      </section>
+
+      {selectedIssue && <div className="admin-delivery-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedIssue(null); }}><form className="admin-delivery-modal admin-issue-modal" onSubmit={handleDeliveryIssueAction}><div className="admin-delivery-modal-header"><div className="admin-delivery-modal-heading"><span>DELIVERY ISSUE</span><h2>{selectedIssue.orderId || selectedIssue.orderDocumentId}</h2><span className="admin-issue-status">{selectedIssue.status === 'open' ? 'New' : selectedIssue.status || 'New'}</span></div><button type="button" className="admin-delivery-modal-close" onClick={() => setSelectedIssue(null)} aria-label="Close issue"><X size={19} /></button></div><div className="admin-issue-detail-grid"><div><span>Customer</span><strong>{orders.find(order => order.firestoreId === selectedIssue.orderDocumentId)?.customer?.fullName || orders.find(order => order.firestoreId === selectedIssue.orderDocumentId)?.customer?.name || 'Unavailable'}</strong></div><div><span>Partner</span><strong>{selectedIssue.partnerName || selectedIssue.partnerId}</strong></div><div><span>Reason</span><strong>{selectedIssue.issueType}</strong></div><div><span>Reported</span><strong>{formatNotificationTimestamp(selectedIssue.createdAt)}</strong></div></div><p className="admin-issue-description">{selectedIssue.description || 'No description provided.'}</p>{selectedIssue.adminRemarks && <p className="admin-issue-previous-remark"><strong>Previous remarks:</strong> {selectedIssue.adminRemarks}</p>}<label className="admin-issue-field"><span>Admin action</span><select value={issueAction} onChange={event => setIssueAction(event.target.value)} disabled={selectedIssue.status === 'Resolved'}><option value="retry_delivery">Retry Delivery</option><option value="contact_customer">Contact Customer</option><option value="reassign_delivery_partner">Reassign Delivery Partner</option><option value="cancel_order">Cancel Order</option><option value="return_order">Return Order</option></select></label>{issueAction === 'reassign_delivery_partner' && <label className="admin-issue-field"><span>New delivery partner</span><select value={reassignPartnerUid} onChange={event => setReassignPartnerUid(event.target.value)}><option value="">Select available partner</option>{deliveryPartners.filter(partner => partner.availabilityStatus !== 'unavailable' && ['approved', ''].includes(getDeliveryPartnerStatus(partner))).map(partner => <option key={partner.id} value={partner.id}>{partner.name || partner.email}</option>)}</select></label>}<label className="admin-issue-field"><span>Remarks / partner instructions</span><textarea value={issueRemarks} onChange={event => setIssueRemarks(event.target.value)} rows={4} maxLength={500} placeholder="Explain the next step for the delivery partner." required /></label><div className="admin-issue-actions"><button type="button" className="admin-delivery-details-button" onClick={() => setSelectedIssue(null)}>Close</button><button type="submit" className="admin-approval-approve" disabled={issueActionRunning || selectedIssue.status === 'Resolved'}>{issueActionRunning ? 'Applying...' : 'Apply action'}</button></div></form></div>}
+
+      <section className={`admin-panel admin-delivery-issues-legacy${deliveryIssuesLoading || deliveryIssuesError ? ' delivery-issues-unavailable' : ''}`} id="delivery-issues-legacy">
+        <div className="admin-panel-heading"><div><span>DELIVERY OPERATIONS</span><h3>Reported Delivery Issues</h3></div></div>
+        {deliveryIssuesLoading && <div className="admin-inline-empty">Loading reported delivery issues...</div>}
+        {deliveryIssuesError && <div className="admin-inline-empty admin-dashboard-error" role="alert">{deliveryIssuesError}</div>}
+        <div className="admin-table-wrapper"><table className="admin-orders-table"><thead><tr><th>ORDER</th><th>PARTNER</th><th>ISSUE</th><th>DESCRIPTION</th><th>REPORTED</th></tr></thead><tbody>{deliveryIssues.length ? deliveryIssues.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)).map(issue => <tr key={issue.id}><td>{issue.orderId}</td><td>{deliveryPartners.find(partner => partner.id === issue.partnerId)?.name || issue.partnerId}</td><td>{issue.issueType}</td><td>{issue.description || '—'}</td><td>{formatNotificationTimestamp(issue.createdAt)}</td></tr>) : <tr><td colSpan="5" className="admin-table-empty">No delivery issues have been reported.</td></tr>}</tbody></table></div>
+      </section>
+
+      <section className="admin-panel admin-profile-requests" id="profile-requests">
+        <div className="admin-panel-heading"><div><span>PARTNER ADMINISTRATION</span><h3>Profile Update Requests</h3></div></div>
+        <div className="admin-table-wrapper"><table className="admin-orders-table"><thead><tr><th>PARTNER</th><th>REQUESTED FIELDS</th><th>STATUS</th><th>SUBMITTED</th></tr></thead><tbody>{profileRequests.length ? profileRequests.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)).map(request => <tr key={request.id}><td>{deliveryPartners.find(partner => partner.id === request.partnerId)?.name || request.partnerId}</td><td>{Object.keys(request.requestedChanges || {}).join(', ')}</td><td><span className="admin-partner-status admin-partner-status-pending">{request.status || 'pending'}</span></td><td>{formatNotificationTimestamp(request.createdAt)}</td></tr>) : <tr><td colSpan="4" className="admin-table-empty">No profile update requests.</td></tr>}</tbody></table></div>
       </section>
 
       {selectedPartner && (

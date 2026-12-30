@@ -396,11 +396,13 @@ function ShippingManagement() {
         const partners = usersSnapshot.docs.flatMap(userDocument => {
           const user = userDocument.data();
           if (user.role !== 'deliveryPartner') return [];
+          if (user.availabilityStatus === 'unavailable') return [];
 
           return [{
             uid: userDocument.id,
             name: user.name || user.fullName || user.email || 'Delivery Partner',
             email: user.email || '',
+            availabilityStatus: user.availabilityStatus || 'available',
           }];
         });
 

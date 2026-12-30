@@ -1497,6 +1497,15 @@ service cloud.firestore {
 
       return isAdmin()
         && (
+          !changedFields.hasAny(['assignedDeliveryPartnerId'])
+          || request.resource.data.get('assignedDeliveryPartnerId', '') == ''
+          || (
+            exists(/databases/$(database)/documents/users/$(request.resource.data.assignedDeliveryPartnerId))
+            && get(/databases/$(database)/documents/users/$(request.resource.data.assignedDeliveryPartnerId)).data.role == 'deliveryPartner'
+            && get(/databases/$(database)/documents/users/$(request.resource.data.assignedDeliveryPartnerId)).data.get('availabilityStatus', 'available') == 'available'
+          )
+        )
+        && (
           !changedFields.hasAny(paymentFields)
           || canAdminCollectCodPayment()
         )
@@ -1655,6 +1664,7 @@ service cloud.firestore {
           || (
             request.resource.data.role == 'deliveryPartner'
             && request.resource.data.approvalStatus == 'pending'
+            && request.resource.data.availabilityStatus == 'available'
             && request.resource.data.email == request.auth.token.email
             && request.resource.data.keys().hasOnly([
               'name',
@@ -1662,6 +1672,7 @@ service cloud.firestore {
               'phone',
               'role',
               'approvalStatus',
+              'availabilityStatus',
               'vehicleType',
               'vehicleNumber',
               'drivingLicenceNumber',
@@ -1700,7 +1711,15 @@ service cloud.firestore {
           isOwner(userId)
           && request.resource.data.diff(resource.data)
             .affectedKeys()
-            .hasOnly(['name', 'phone'])
+            .hasOnly(['name', 'phone', 'availabilityStatus', 'availabilityUpdatedAt'])
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['availabilityStatus'])
+            || (
+              resource.data.role == 'deliveryPartner'
+              && request.resource.data.availabilityStatus in ['available', 'unavailable']
+              && request.resource.data.availabilityUpdatedAt == request.time
+            )
+          )
         );
 
       allow delete: if isAdmin();
@@ -1768,7 +1787,8 @@ service cloud.firestore {
           + '_' + request.resource.data.type
           + '_' + request.resource.data.productId
           + '_' + request.resource.data.period
-        && request.resource.data.createdAt == request.time;
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
       allow update, delete: if false;
     }
@@ -2067,6 +2087,66 @@ service cloud.firestore {
         && request.resource.data.lastUpdated == request.time;
 
       allow delete: if false;
+    }
+
+    // Delivery issues are private operational records. A partner may report
+    // issues only against an order currently assigned to them.
+    match /deliveryIssues/{issueId} {
+      allow get, list: if isAdmin()
+        || (isDeliveryPartner() && resource.data.partnerId == request.auth.uid);
+      allow create: if isDeliveryPartner()
+        && !exists(/databases/$(database)/documents/deliveryIssues/$(issueId))
+        && issueId == request.resource.data.orderDocumentId
+          + '_attempt_' + string(request.resource.data.attemptNumber)
+        && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderDocumentId))
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderDocumentId)).data.assignedDeliveryPartnerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['orderId', 'orderDocumentId', 'partnerId', 'partnerName', 'issueType', 'description', 'attemptNumber', 'status', 'adminInstructions', 'createdAt', 'updatedAt'])
+        && request.resource.data.partnerId == request.auth.uid
+        && request.resource.data.partnerName is string
+        && request.resource.data.partnerName.size() > 0
+        && request.resource.data.attemptNumber is int
+        && request.resource.data.issueType in ['Customer Not Available', 'Customer Unavailable', 'Incorrect Address', 'Customer Refused', 'Customer Unreachable', 'Other']
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 500
+        && request.resource.data.status == 'New'
+        && request.resource.data.adminInstructions == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'adminAction', 'adminRemarks', 'adminInstructions',
+          'actionedBy', 'actionedAt', 'updatedAt'
+        ])
+        && request.resource.data.status in ['New', 'Under Review', 'Action Required', 'Resolved']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    match /partnerNotifications/{notificationId} {
+      allow get, list: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.recipientUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true
+        && request.resource.data.readAt == request.time;
+      allow create: if false;
+      allow delete: if false;
+    }
+
+    match /profileUpdateRequests/{requestId} {
+      allow get, list: if isAdmin()
+        || (isSignedIn() && resource.data.partnerId == request.auth.uid);
+      allow create: if isDeliveryPartner()
+        && request.resource.data.partnerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedChanges is map
+        && request.resource.data.requestedChanges.keys().hasOnly([
+          'name', 'phone', 'vehicleType', 'vehicleNumber', 'drivingLicenceNumber',
+          'address', 'city', 'state', 'pincode'
+        ])
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
     }
 
     // VERIFIED CUSTOMER ORDER REVIEWS

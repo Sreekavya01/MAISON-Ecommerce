@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowUpRight,
+  Bell,
   CheckCircle2,
   ClipboardList,
   Clock3,
@@ -18,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addDoc,
   collection,
   doc,
   onSnapshot,
@@ -50,6 +53,14 @@ const DELIVERY_STATUS_TRANSITIONS = {
   Delivered: [],
   Failed: [],
 };
+
+const ISSUE_TYPES = [
+  'Customer Not Available',
+  'Incorrect Address',
+  'Customer Refused',
+  'Customer Unreachable',
+  'Other',
+];
 
 const getDeliveryStatus = getDeliveryWorkflowStatus;
 
@@ -228,6 +239,9 @@ function DeliveryOrderCard({
   updating,
   trackingActive,
   trackingMessage,
+  onReportIssue,
+  reporting,
+  deliveryIssues = [],
 }) {
   const deliveryStatus = getDeliveryStatus(order);
   const codOrder = isCodOrder(order);
@@ -239,6 +253,13 @@ function DeliveryOrderCard({
   const mapsUrl = getGoogleMapsUrl(mapsDestination);
   const { activeItems } = splitOrderItems(order);
   const nextStatuses = DELIVERY_STATUS_TRANSITIONS[deliveryStatus] || [];
+  const currentAttempt = Number(order.deliveryAttemptNumber) || 1;
+  const attemptIssues = deliveryIssues
+    .filter(issue => issue.orderDocumentId === order.firestoreId)
+    .sort((first, second) => (Number(second.attemptNumber) || 1) - (Number(first.attemptNumber) || 1)
+      || (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0));
+  const currentAttemptIssue = attemptIssues.find(issue => (Number(issue.attemptNumber) || 1) === currentAttempt);
+  const deliveryClosed = ['Cancelled', 'Returned'].includes(order.orderStatus);
 
   return (
     <article className="delivery-order-card">
@@ -351,6 +372,25 @@ function DeliveryOrderCard({
         </section>
       )}
 
+      <div className="delivery-order-actions">
+        <button type="button" className="delivery-action-button delivery-issue-button" onClick={() => onReportIssue(order)} disabled={reporting || Boolean(currentAttemptIssue) || deliveryClosed}>
+          <AlertTriangle size={15} /> {deliveryClosed ? 'Delivery Closed' : currentAttemptIssue ? 'Attempt Reported' : 'Unable to Deliver'}
+        </button>
+      </div>
+      {currentAttemptIssue && (
+        <div className="delivery-issue-summary">
+          <strong>Attempt {currentAttempt}: {currentAttemptIssue.status || 'New'}</strong>
+          <span>{currentAttemptIssue.issueType}</span>
+          {currentAttemptIssue.adminInstructions && <p>{currentAttemptIssue.adminInstructions}</p>}
+        </div>
+      )}
+      {attemptIssues.length > 0 && (
+        <details className="delivery-issue-history">
+          <summary>Delivery attempt history ({attemptIssues.length})</summary>
+          <div>{attemptIssues.map(issue => <article key={issue.id}><strong>Attempt {issue.attemptNumber || 1} · {issue.issueType}</strong><span>{issue.status || 'New'} · {issue.createdAt?.toDate?.()?.toLocaleString?.('en-IN') || 'Date pending'}</span>{issue.adminRemarks && <p>Admin remarks: {issue.adminRemarks}</p>}</article>)}</div>
+        </details>
+      )}
+
       {nextStatuses.length > 0 && (
         <footer className="delivery-order-actions">
           {deliveryStatus === 'Out for Delivery' && (
@@ -407,6 +447,15 @@ function DeliveryDashboard() {
   const [codOrder, setCodOrder] = useState(null);
   const [activeTrackingOrderId, setActiveTrackingOrderId] = useState('');
   const [trackingMessage, setTrackingMessage] = useState('');
+  const [profile, setProfile] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [partnerIssues, setPartnerIssues] = useState([]);
+  const [issueOrder, setIssueOrder] = useState(null);
+  const [issueType, setIssueType] = useState(ISSUE_TYPES[0]);
+  const [issueDescription, setIssueDescription] = useState('');
+  const [submittingIssue, setSubmittingIssue] = useState(false);
+  const [profileForm, setProfileForm] = useState({});
+  const [profileRequestStatus, setProfileRequestStatus] = useState('');
   const trackingRef = useRef({
     orderId: '',
     orderReference: '',
@@ -468,7 +517,7 @@ function DeliveryDashboard() {
         if (
           trackingRef.current.orderId
           && (!trackedOrder
-            || trackedOrder.orderStatus === 'Cancelled'
+            || ['Cancelled', 'Returned'].includes(trackedOrder.orderStatus)
             || getDeliveryStatus(trackedOrder) !== 'Out for Delivery')
         ) {
           stopLocationTracking();
@@ -485,6 +534,32 @@ function DeliveryDashboard() {
     );
 
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user) return undefined;
+
+    const unsubscribeProfile = onSnapshot(doc(db, 'users', user.uid), snapshot => {
+      const nextProfile = snapshot.exists() ? snapshot.data() : {};
+      setProfile(nextProfile);
+      setProfileForm(previous => Object.keys(previous).length ? previous : {
+        name: nextProfile.name || '', phone: nextProfile.phone || '', vehicleType: nextProfile.vehicleType || '',
+        vehicleNumber: nextProfile.vehicleNumber || '', drivingLicenceNumber: nextProfile.drivingLicenceNumber || '',
+        address: nextProfile.address || '', city: nextProfile.city || '', state: nextProfile.state || '', pincode: nextProfile.pincode || '',
+      });
+    }, error => console.error('Partner profile loading error:', error));
+    const unsubscribeNotifications = onSnapshot(
+      query(collection(db, 'partnerNotifications'), where('recipientUid', '==', user.uid)),
+      snapshot => setNotifications(snapshot.docs.map(item => ({ id: item.id, ...item.data() })).sort((first, second) => (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0))),
+      error => console.error('Partner notifications loading error:', error)
+    );
+    const unsubscribeIssues = onSnapshot(
+      query(collection(db, 'deliveryIssues'), where('partnerId', '==', user.uid)),
+      snapshot => setPartnerIssues(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))),
+      error => console.error('Partner delivery issues loading error:', error)
+    );
+    return () => { unsubscribeProfile(); unsubscribeNotifications(); unsubscribeIssues(); };
   }, []);
 
   const writePartnerLocation = async (position, sessionId) => {
@@ -582,14 +657,14 @@ function DeliveryDashboard() {
     }, 30000);
   };
 
-  const assignedOrders = orders.filter(
-    order => order.orderStatus !== 'Cancelled'
-  );
+  const assignedOrders = orders;
   const activeOrders = assignedOrders.filter(
-    order => !['Delivered', 'Failed'].includes(getDeliveryStatus(order))
+    order => !['Delivered', 'Failed', 'Cancelled', 'Returned'].includes(getDeliveryStatus(order))
+      && !['Cancelled', 'Returned'].includes(order.orderStatus)
   );
   const historyOrders = assignedOrders.filter(
-    order => ['Delivered', 'Failed'].includes(getDeliveryStatus(order))
+    order => ['Delivered', 'Failed', 'Cancelled', 'Returned'].includes(getDeliveryStatus(order))
+      || ['Cancelled', 'Returned'].includes(order.orderStatus)
   );
   const pendingCount = assignedOrders.filter(
     order => !['Delivered', 'Failed'].includes(getDeliveryStatus(order))
@@ -758,6 +833,76 @@ function DeliveryDashboard() {
     }
   };
 
+  const handleReportIssue = async event => {
+    event.preventDefault();
+    if (!issueOrder || submittingIssue || !auth.currentUser) return;
+    if (!window.confirm('Submit this unable-to-deliver report to the MAISON operations team?')) return;
+    const attemptNumber = Number(issueOrder.deliveryAttemptNumber) || 1;
+    const issueRef = doc(db, 'deliveryIssues', `${issueOrder.firestoreId}_attempt_${attemptNumber}`);
+    if (partnerIssues.some(issue =>
+      issue.orderDocumentId === issueOrder.firestoreId
+      && (Number(issue.attemptNumber) || 1) === attemptNumber
+    )) {
+      toast.error('An issue has already been submitted for this delivery attempt.');
+      return;
+    }
+    setSubmittingIssue(true);
+    try {
+      await runTransaction(db, async transaction => {
+        const orderRef = doc(db, 'orders', issueOrder.firestoreId);
+        const orderSnapshot = await transaction.get(orderRef);
+        if (!orderSnapshot.exists() || orderSnapshot.data().assignedDeliveryPartnerId !== auth.currentUser.uid) {
+          throw new Error('This order is no longer assigned to you.');
+        }
+        transaction.set(issueRef, {
+          orderId: issueOrder.orderId || issueOrder.firestoreId,
+          orderDocumentId: issueOrder.firestoreId,
+          partnerId: auth.currentUser.uid,
+          partnerName: profile?.name || auth.currentUser.displayName || 'Delivery Partner',
+          issueType,
+          description: issueDescription.trim(),
+          attemptNumber,
+          status: 'New',
+          adminInstructions: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      toast.success('Delivery issue reported.');
+      setIssueOrder(null); setIssueDescription(''); setIssueType(ISSUE_TYPES[0]);
+    } catch (error) {
+      console.error('Delivery issue report error:', error);
+      toast.error(error.message || 'Unable to report this delivery issue.');
+    } finally { setSubmittingIssue(false); }
+  };
+
+  const markNotificationRead = async notification => {
+    if (notification.isRead) return;
+    try { await updateDoc(doc(db, 'partnerNotifications', notification.id), { isRead: true, readAt: serverTimestamp() }); }
+    catch (error) { console.error('Partner notification update error:', error); }
+  };
+
+  const handleAvailabilityToggle = async () => {
+    try {
+      const unavailable = profile?.availabilityStatus === 'unavailable';
+      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+        availabilityStatus: unavailable ? 'available' : 'unavailable', availabilityUpdatedAt: serverTimestamp(),
+      });
+      toast.success(unavailable ? 'You are now available.' : 'You are now unavailable. Existing orders remain visible.');
+    } catch (error) { console.error('Availability update error:', error); toast.error('Unable to update availability.'); }
+  };
+
+  const handleProfileRequest = async event => {
+    event.preventDefault();
+    try {
+      await addDoc(collection(db, 'profileUpdateRequests'), {
+        partnerId: auth.currentUser.uid, requestedChanges: profileForm, status: 'pending', createdAt: serverTimestamp(),
+      });
+      setProfileRequestStatus('Your update request has been sent to the MAISON operations team.');
+      toast.success('Profile update request submitted.');
+    } catch (error) { console.error('Profile update request error:', error); toast.error('Unable to submit your profile request.'); }
+  };
+
   const handleLogout = async () => {
     if (loggingOut) return;
 
@@ -779,7 +924,7 @@ function DeliveryDashboard() {
   };
 
   const visibleOrders = activeTab === 'active' ? activeOrders : historyOrders;
-  const partnerName = auth.currentUser?.displayName || 'Delivery Partner';
+  const partnerName = profile?.name || auth.currentUser?.displayName || 'Delivery Partner';
   const partnerEmail = auth.currentUser?.email || 'MAISON Partner';
   const partnerInitial = partnerName.charAt(0).toUpperCase();
 
@@ -815,6 +960,12 @@ function DeliveryDashboard() {
           >
             <History size={18} />
             <span>Delivery History</span>
+          </button>
+          <button type="button" className={activeTab === 'notifications' ? 'active' : ''} onClick={() => selectTab('notifications')}>
+            <Bell size={18} /><span>Notifications</span><b>{notifications.filter(item => !item.isRead).length}</b>
+          </button>
+          <button type="button" className={activeTab === 'profile' ? 'active' : ''} onClick={() => selectTab('profile')}>
+            <UserRound size={18} /><span>Profile & Documents</span>
           </button>
         </nav>
 
@@ -852,15 +1003,16 @@ function DeliveryDashboard() {
           </button>
           <div>
             <span>MAISON / DELIVERY PARTNER</span>
-            <strong>{activeTab === 'active' ? 'Delivery Overview' : 'Delivery History'}</strong>
+            <strong>{activeTab === 'active' ? 'Delivery Overview' : activeTab === 'history' ? 'Delivery History' : activeTab === 'notifications' ? 'Notifications' : 'Profile & Documents'}</strong>
           </div>
           <span className="delivery-topbar-status">
-            <span></span>
-            Partner Portal
+            <span className={profile?.availabilityStatus === 'unavailable' ? 'unavailable' : ''}></span>
+            {profile?.availabilityStatus === 'unavailable' ? 'Unavailable' : 'Available'}
           </span>
         </header>
 
         <main className="delivery-content">
+          {['active', 'history'].includes(activeTab) && (<>
           <section className="delivery-page-heading">
             <div>
               <span className="delivery-section-eyebrow">YOUR ROUTE, BEAUTIFULLY MANAGED</span>
@@ -933,6 +1085,9 @@ function DeliveryDashboard() {
                     updating={updatingOrderId === order.firestoreId}
                     trackingActive={activeTrackingOrderId === order.firestoreId}
                     trackingMessage={activeTrackingOrderId === order.firestoreId ? trackingMessage : ''}
+                    onReportIssue={setIssueOrder}
+                    reporting={submittingIssue}
+                    deliveryIssues={partnerIssues}
                   />
                 ))}
               </div>
@@ -954,6 +1109,13 @@ function DeliveryDashboard() {
               </div>
             )}
           </section>
+          </>)}
+
+          {activeTab === 'notifications' && <section className="delivery-work-panel"><div className="delivery-work-heading"><div><span className="delivery-section-eyebrow">UPDATES FROM MAISON</span><h2>Notifications</h2><p>Assignment and order updates will appear here.</p></div></div>{notifications.length ? notifications.map(notification => <button type="button" key={notification.id} className={`delivery-notification ${notification.isRead ? '' : 'unread'}`} onClick={() => markNotificationRead(notification)}><Bell size={18} /><span><strong>{notification.title}</strong><small>{notification.message}</small></span>{!notification.isRead && <b>New</b>}</button>) : <div className="delivery-empty-state"><strong>No notifications yet</strong><p>You are all caught up.</p></div>}</section>}
+
+          {activeTab === 'profile' && <section className="delivery-work-panel"><div className="delivery-work-heading"><div><span className="delivery-section-eyebrow">YOUR MAISON RECORD</span><h2>Profile & Documents</h2><p>Private partner information visible only to you and authorized MAISON administrators.</p></div><button type="button" className="delivery-availability-toggle" onClick={handleAvailabilityToggle}><span className={profile?.availabilityStatus === 'unavailable' ? 'unavailable' : ''}></span>{profile?.availabilityStatus === 'unavailable' ? 'Unavailable' : 'Available'}</button></div><form className="delivery-profile-form" onSubmit={handleProfileRequest}><div className="delivery-profile-grid">{['name','phone','vehicleType','vehicleNumber','drivingLicenceNumber','address','city','state','pincode'].map(field => <label key={field}><span>{field.replace(/([A-Z])/g, ' $1')}</span><input value={profileForm[field] || ''} onChange={event => setProfileForm(previous => ({ ...previous, [field]: event.target.value }))} required={field !== 'vehicleType'} /></label>)}</div><button type="submit" className="delivery-primary-button"><ArrowUpRight size={16} /> Request profile update</button>{profileRequestStatus && <p className="delivery-success-message">{profileRequestStatus}</p>}</form></section>}
+
+          {issueOrder && <div className="delivery-modal-backdrop"><form className="delivery-modal" onSubmit={handleReportIssue}><div className="delivery-work-heading"><div><span className="delivery-section-eyebrow">ORDER {issueOrder.orderId || issueOrder.firestoreId}</span><h2>Unable to Deliver</h2><p>This records a delivery attempt for operations review. The order will remain available for next steps.</p></div><button type="button" className="delivery-modal-close" onClick={() => setIssueOrder(null)}><X size={18} /></button></div><label><span>Reason</span><select value={issueType} onChange={event => setIssueType(event.target.value)}>{ISSUE_TYPES.map(type => <option key={type}>{type}</option>)}</select></label><label><span>Description (optional)</span><textarea value={issueDescription} onChange={event => setIssueDescription(event.target.value)} maxLength={500} rows={4} placeholder="Add useful context for the operations team." /></label><button type="submit" className="delivery-primary-button" disabled={submittingIssue}>{submittingIssue ? 'Submitting...' : 'Submit delivery attempt'}</button></form></div>}
 
           <section className="delivery-profile-panel" aria-labelledby="partner-profile-title">
             <div className="delivery-profile-heading">

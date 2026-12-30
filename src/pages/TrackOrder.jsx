@@ -10,6 +10,7 @@ import {
   ZoomControl,
 } from 'react-leaflet';
 import {
+  AlertCircle,
   ArrowRight,
   CheckCircle,
   CircleDollarSign,
@@ -1076,6 +1077,18 @@ function TrackOrder() {
                     <XCircle size={16} />
                     <span>
                       <strong>Delivery failed:</strong> {order.deliveryFailureReason}
+                    </span>
+                  </div>
+                )}
+
+                {order.deliveryIssueStatus && !['Resolved', 'resolved'].includes(order.deliveryIssueStatus) && (
+                  <div className="track-order-service-rejected track-order-delivery-failure">
+                    <AlertCircle size={16} />
+                    <span>
+                      <strong>Delivery update:</strong>{' '}
+                      {order.deliveryIssueStatus === 'Action Required'
+                        ? 'MAISON is reviewing the delivery attempt and will provide the next step shortly.'
+                        : 'We are reviewing an unsuccessful delivery attempt.'}
                     </span>
                   </div>
                 )}

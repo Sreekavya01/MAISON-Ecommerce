@@ -718,6 +718,116 @@ const createNotificationOnce = async (notificationId, notification) => {
   }
 };
 
+const createPartnerNotificationOnce = async (notificationId, notification) => {
+  const notificationRef = db.collection('partnerNotifications').doc(notificationId);
+  try {
+    await notificationRef.create({ ...notification, isRead: false, readAt: null, createdAt: FieldValue.serverTimestamp() });
+  } catch (error) {
+    if (error.code === 6 || error.code === 'already-exists') return;
+    throw error;
+  }
+};
+
+exports.notifyDeliveryPartnerOrderChanges = onDocumentUpdated(
+  triggerOptions('orders/{orderId}'),
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after) return;
+    const previousPartner = before.assignedDeliveryPartnerId || '';
+    const currentPartner = after.assignedDeliveryPartnerId || '';
+    const orderReference = after.orderId || event.params.orderId;
+    const updateKey = event.data.after.updateTime?.toMillis?.() || Date.now();
+    const recipients = new Map();
+    if (currentPartner) {
+      const assigned = !previousPartner || previousPartner !== currentPartner;
+      const cancelled = after.orderStatus === 'Cancelled' && before.orderStatus !== 'Cancelled';
+      recipients.set(currentPartner, assigned ? 'Order assigned to you' : cancelled ? 'Order cancelled' : 'Order updated');
+    }
+    if (previousPartner && previousPartner !== currentPartner) recipients.set(previousPartner, 'Order reassigned');
+    await Promise.all(Array.from(recipients, ([recipientUid, title]) => createPartnerNotificationOnce(
+      `order_${event.params.orderId}_${recipientUid}_${updateKey}`,
+      {
+        recipientUid,
+        type: title.toLowerCase().replaceAll(' ', '_'),
+        title,
+        message: `${orderReference} ${title.toLowerCase()}.`,
+        relatedDocumentId: event.params.orderId,
+        sourceCollection: 'orders',
+      }
+    )));
+  }
+);
+
+const publicDeliveryIssueMessage = (action) => ({
+  retry_delivery: 'MAISON has arranged another delivery attempt.',
+  contact_customer: 'MAISON is reviewing your delivery details.',
+  reassign_delivery_partner: 'MAISON has arranged another delivery attempt with a new delivery partner.',
+  cancel_order: 'This order was cancelled because delivery could not be completed.',
+  return_order: 'This order is being returned to MAISON.',
+}[action] || 'MAISON is reviewing an update to your delivery.');
+
+exports.notifyDeliveryIssueReported = onDocumentCreated(
+  triggerOptions('deliveryIssues/{issueId}'),
+  async (event) => {
+    const issue = event.data?.data();
+    if (!issue) return;
+    const orderId = issue.orderDocumentId;
+    const orderRef = db.collection('orders').doc(orderId);
+    const orderSnapshot = await orderRef.get();
+    await createNotificationOnce(`delivery_issue_${event.params.issueId}`, {
+      type: 'delivery_issue_reported',
+      title: 'Delivery Issue Reported',
+      message: `Delivery issue reported for ${issue.orderId || orderId}: ${issue.issueType}.`,
+      relatedDocumentId: orderId,
+      sourceCollection: 'deliveryIssues',
+      targetPage: '/admin-dashboard#delivery-issues',
+    });
+    if (orderSnapshot.exists) {
+      await orderRef.update({
+        deliveryIssueStatus: 'New',
+        lastDeliveryIssueId: event.params.issueId,
+        lastDeliveryIssueAt: FieldValue.serverTimestamp(),
+        trackingHistory: FieldValue.arrayUnion({
+          status: 'Delivery Issue',
+          date: new Date().toLocaleString('en-IN'),
+          description: 'We are reviewing an unsuccessful delivery attempt and will update you with next steps.',
+        }),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+  }
+);
+
+exports.notifyDeliveryIssueAction = onDocumentUpdated(
+  triggerOptions('deliveryIssues/{issueId}'),
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after || before.status === after.status && before.adminAction === after.adminAction) return;
+    if (!after.partnerId) return;
+    const action = after.adminAction || 'review_update';
+    const title = action === 'retry_delivery'
+      ? 'Delivery retry arranged'
+      : action === 'reassign_delivery_partner'
+        ? 'Delivery reassigned'
+        : action === 'cancel_order'
+          ? 'Order cancelled'
+          : action === 'return_order'
+            ? 'Order return arranged'
+            : 'Delivery issue updated';
+    const updateKey = event.data.after.updateTime?.toMillis?.() || Date.now();
+    await createPartnerNotificationOnce(`issue_${event.params.issueId}_${updateKey}`, {
+      recipientUid: after.partnerId,
+      type: 'delivery_issue_action',
+      title,
+      message: after.adminInstructions || publicDeliveryIssueMessage(action),
+      relatedDocumentId: after.orderDocumentId,
+      sourceCollection: 'deliveryIssues',
+    });
+  }
+);
+
 exports.notifyCustomerRegistered = onDocumentCreated(
   triggerOptions('users/{userId}'),
   async (event) => {
